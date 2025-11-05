@@ -157,6 +157,16 @@ class ApiService {
       body: JSON.stringify(profileData),
     });
   }
+
+  /**
+   * Вход через Google (mobile)
+   */
+  async googleSignIn(idToken: string): Promise<ApiResponse<AuthResponse>> {
+    return this.request<AuthResponse>(API_ENDPOINTS.GOOGLE_MOBILE, {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+    });
+  }
 }
 
 export const apiService = new ApiService();

@@ -222,6 +222,43 @@ export const OnboardingProvider = ({ children }) => {
     });
   };
 
+  /**
+   * Вход через Google
+   */
+  const googleSignIn = async (idToken) => {
+    try {
+      console.log('Google Sign In with idToken...');
+      
+      const response = await apiService.googleSignIn(idToken);
+
+      console.log('Google Sign In response:', response);
+
+      if (!response) {
+        console.error('Response is null or undefined');
+        return { success: false, error: 'Не удалось получить ответ от сервера' };
+      }
+
+      if (response.success && response.data) {
+        // Сохраняем токен и данные пользователя
+        await saveAuthToken(response.data.access_token, response.data.user);
+        // Обновляем данные пользователя
+        updateMultipleFields({
+          email: response.data.user.email,
+          name: response.data.user.name,
+        });
+        return { success: true, data: response.data };
+      } else {
+        return { success: false, error: response.error || 'Ошибка входа через Google' };
+      }
+    } catch (error) {
+      console.error('Google Sign In exception:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка входа через Google' 
+      };
+    }
+  };
+
   return (
     <OnboardingContext.Provider value={{
       userData,
@@ -234,6 +271,7 @@ export const OnboardingProvider = ({ children }) => {
       registerUser,
       loginUser,
       logoutUser,
+      googleSignIn,
     }}>
       {children}
     </OnboardingContext.Provider>
