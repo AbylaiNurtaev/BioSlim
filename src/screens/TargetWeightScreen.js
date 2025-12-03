@@ -3,16 +3,18 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingVi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const TargetWeightScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [targetWeight, setTargetWeight] = useState(userData.targetWeight);
 
   const getTitle = () => {
-    if (userData.goal === 'lose') return 'До какого веса хотите похудеть?';
-    if (userData.goal === 'gain') return 'До какого веса хотите набрать?';
-    return 'Какой ваш целевой вес?';
+    if (userData.goal === 'lose' || userData.goal === 'похудение') return t('targetWeight.titleLose');
+    if (userData.goal === 'gain' || userData.goal === 'набор массы') return t('targetWeight.titleGain');
+    return t('targetWeight.titleMaintain');
   };
 
   const handleNext = () => {
@@ -34,13 +36,13 @@ const TargetWeightScreen = ({ navigation }) => {
       >
         <View style={styles.headerContainer}>
           <Text style={styles.title}>{getTitle()}</Text>
-          <Text style={styles.subtitle}>Установите реалистичную цель</Text>
+          <Text style={styles.subtitle}>{t('targetWeight.subtitle')}</Text>
         </View>
 
         <View style={styles.inputContainer}>
           <TextInput
             style={styles.input}
-            placeholder="65"
+            placeholder={t('targetWeight.placeholder')}
             placeholderTextColor={COLORS.textLight}
             value={targetWeight}
             onChangeText={setTargetWeight}
@@ -54,7 +56,7 @@ const TargetWeightScreen = ({ navigation }) => {
           onPress={handleNext}
           disabled={!targetWeight}
         >
-          <Text style={styles.buttonText}>Далее</Text>
+          <Text style={styles.buttonText}>{t('targetWeight.next')}</Text>
         </TouchableOpacity>
       </KeyboardAvoidingView>
     </SafeAreaView>

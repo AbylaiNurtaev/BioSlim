@@ -4,53 +4,55 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import OptionCard from '../components/OptionCard';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const SourceScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.source);
 
   const options = [
     { 
       value: 'instagram', 
-      label: 'Instagram', 
+      label: t('source.instagram'), 
       icon: require('../../assets/icons/Instagram-Logo-Free-Pictures-png.png'),
-      description: 'Социальная сеть',
+      description: t('source.instagramDesc'),
       color: '#e4405f',
     },
     { 
       value: 'tiktok', 
-      label: 'TikTok', 
+      label: t('source.tiktok'), 
       icon: require('../../assets/icons/tiktok.webp'),
-      description: 'Короткие видео',
+      description: t('source.tiktokDesc'),
       color: '#000000',
     },
     { 
       value: 'youtube', 
-      label: 'YouTube', 
+      label: t('source.youtube'), 
       icon: require('../../assets/icons/youtube.png'),
-      description: 'Видео платформа',
+      description: t('source.youtubeDesc'),
       color: '#ff0000',
     },
     { 
       value: 'friend', 
-      label: 'От друзей', 
+      label: t('source.friend'), 
       emoji: '👥',
-      description: 'Рекомендация',
+      description: t('source.friendDesc'),
       color: '#10b981',
     },
     { 
       value: 'search', 
-      label: 'Поиск в Google', 
+      label: t('source.search'), 
       icon: require('../../assets/icons/google.webp'),
-      description: 'Поисковая система',
+      description: t('source.searchDesc'),
       color: '#4285f4',
     },
     { 
       value: 'other', 
-      label: 'Другое', 
+      label: t('source.other'), 
       emoji: '🌐',
-      description: 'Другой источник',
+      description: t('source.otherDesc'),
       color: '#6b7280',
     },
   ];
@@ -88,9 +90,9 @@ const SourceScreen = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Откуда вы о нас узнали?</Text>
+          <Text style={styles.title}>{t('source.title')}</Text>
           <Text style={styles.subtitle}>
-            Это поможет нам стать лучше для вас
+            {t('source.subtitle')}
           </Text>
         </View>
 
@@ -111,7 +113,7 @@ const SourceScreen = ({ navigation }) => {
 
         <View style={styles.infoContainer}>
           <Text style={styles.infoText}>
-            🙏 Спасибо за ваш отзыв! Мы ценим каждого пользователя
+            {t('source.info')}
           </Text>
         </View>
       </ScrollView>

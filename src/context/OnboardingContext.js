@@ -1,5 +1,7 @@
 import React, { createContext, useState, useContext } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import { apiService } from '../services/api';
 
 const OnboardingContext = createContext();
@@ -15,8 +17,7 @@ export const useOnboarding = () => {
 export const OnboardingProvider = ({ children }) => {
   const [userData, setUserData] = useState({
     // Данные авторизации
-    email: '',
-    password: '',
+    phone: '',
     
     // Данные профиля
     name: '',
@@ -33,6 +34,8 @@ export const OnboardingProvider = ({ children }) => {
   });
 
   const [authToken, setAuthToken] = useState(null);
+  const [userProfile, setUserProfile] = useState(null); // Полный профиль пользователя
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
 
   const updateUserData = (field, value) => {
     setUserData(prev => ({ ...prev, [field]: value }));
@@ -40,6 +43,69 @@ export const OnboardingProvider = ({ children }) => {
 
   const updateMultipleFields = (fields) => {
     setUserData(prev => ({ ...prev, ...fields }));
+  };
+
+  /**
+   * Регистрация устройства для push-уведомлений на бэкенде
+   */
+  const registerDeviceNotifications = async () => {
+    try {
+      if (!authToken) {
+        console.log('No auth token, skipping device registration');
+        return;
+      }
+
+      // Запрашиваем разрешения
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+
+      if (finalStatus !== 'granted') {
+        console.log('Notification permissions not granted, skipping device registration');
+        return;
+      }
+
+      // Получаем push token (Expo)
+      const expoToken = (await Notifications.getExpoPushTokenAsync()).data;
+
+      // Платформа
+      const platform =
+        Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+
+      // Таймзона и локаль
+      let timeZone = 'UTC';
+      let locale = 'ru-RU';
+      try {
+        const opts = Intl.DateTimeFormat().resolvedOptions();
+        if (opts.timeZone) timeZone = opts.timeZone;
+        if (opts.locale) locale = opts.locale;
+      } catch (e) {
+        console.log('Failed to resolve Intl options, using defaults', e);
+      }
+
+      const payload = {
+        token: expoToken,
+        platform,
+        // provider можно не указывать, поле опционально
+        locale,
+        timeZone,
+        breakfastTime: '09:00',
+        lunchTime: '13:00',
+        dinnerTime: '19:00',
+      };
+
+      console.log('Registering device for notifications:', payload);
+      const response = await apiService.registerDeviceAuthorization(authToken, payload);
+      if (!response.success) {
+        console.warn('Device registration failed:', response.error);
+      }
+    } catch (error) {
+      console.error('Device registration exception:', error);
+    }
   };
 
   /**
@@ -75,13 +141,126 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
+   * Загрузка профиля пользователя с сервера
+   */
+  const loadUserProfile = async (token = null) => {
+    const tokenToUse = token || authToken;
+    
+    if (!tokenToUse) {
+      console.log('No token available for profile loading');
+      return { success: false, error: 'No token' };
+    }
+
+    setIsLoadingProfile(true);
+    
+    try {
+      console.log('Loading user profile from API...');
+      const response = await apiService.getProfile(tokenToUse);
+      
+      if (response.success && response.data && response.data.user) {
+        const profile = response.data.user;
+        console.log('Profile loaded successfully:', profile);
+        
+        // Сохраняем профиль в состояние
+        setUserProfile(profile);
+        
+        // Кэшируем профиль в AsyncStorage
+        await AsyncStorage.setItem('user_profile', JSON.stringify(profile));
+        
+        setIsLoadingProfile(false);
+        return { success: true, data: profile };
+      } else {
+        console.error('Failed to load profile:', response.error);
+        setIsLoadingProfile(false);
+        return { success: false, error: response.error };
+      }
+    } catch (error) {
+      console.error('Profile loading exception:', error);
+      setIsLoadingProfile(false);
+      return { success: false, error: error.message };
+    }
+  };
+
+  /**
+   * Загрузка профиля из кэша (AsyncStorage)
+   */
+  const loadCachedProfile = async () => {
+    try {
+      const cachedProfile = await AsyncStorage.getItem('user_profile');
+      if (cachedProfile) {
+        const profile = JSON.parse(cachedProfile);
+        setUserProfile(profile);
+        console.log('Loaded profile from cache:', profile);
+        return profile;
+      }
+      return null;
+    } catch (error) {
+      console.error('Error loading cached profile:', error);
+      return null;
+    }
+  };
+
+  /**
+   * Обновление отдельных полей профиля (только локально)
+   */
+  const updateProfileField = async (field, value) => {
+    if (!userProfile) return;
+    
+    const updatedProfile = { ...userProfile, [field]: value };
+    setUserProfile(updatedProfile);
+    
+    // Обновляем кэш
+    try {
+      await AsyncStorage.setItem('user_profile', JSON.stringify(updatedProfile));
+    } catch (error) {
+      console.error('Error updating cached profile:', error);
+    }
+  };
+
+  /**
+   * Обновление профиля на сервере
+   */
+  const updateUserProfile = async (profileData) => {
+    if (!authToken) {
+      console.log('No token available for profile update');
+      return { success: false, error: 'No token' };
+    }
+
+    try {
+      console.log('Updating user profile on API...', profileData);
+      const response = await apiService.updateProfile(authToken, profileData);
+      
+      if (response.success && response.data && response.data.user) {
+        const updatedProfile = response.data.user;
+        console.log('Profile updated successfully:', updatedProfile);
+        
+        // Обновляем профиль в состоянии
+        setUserProfile(updatedProfile);
+        
+        // Обновляем кэш
+        await AsyncStorage.setItem('user_profile', JSON.stringify(updatedProfile));
+        
+        return { success: true, data: updatedProfile };
+      } else {
+        console.error('Failed to update profile:', response.error);
+        return { success: false, error: response.error };
+      }
+    } catch (error) {
+      console.error('Profile update exception:', error);
+      return { success: false, error: error.message };
+    }
+  };
+
+  /**
    * Удаление токена и данных пользователя (выход)
    */
   const clearAuthToken = async () => {
     try {
       await AsyncStorage.removeItem('access_token');
       await AsyncStorage.removeItem('user');
+      await AsyncStorage.removeItem('user_profile');
       setAuthToken(null);
+      setUserProfile(null);
     } catch (error) {
       console.error('Error clearing token:', error);
     }
@@ -97,17 +276,15 @@ export const OnboardingProvider = ({ children }) => {
       const dataToUse = directData || userData;
       
       console.log('registerUser called with data:', {
-        email: dataToUse.email,
+        phone: dataToUse.phone,
         name: dataToUse.name,
-        hasPassword: !!dataToUse.password,
         source: directData ? 'direct' : 'context'
       });
 
       // Проверяем обязательные поля
-      if (!dataToUse.email || !dataToUse.password || !dataToUse.name) {
+      if (!dataToUse.phone || !dataToUse.name) {
         const missingFields = [];
-        if (!dataToUse.email) missingFields.push('email');
-        if (!dataToUse.password) missingFields.push('password');
+        if (!dataToUse.phone) missingFields.push('phone');
         if (!dataToUse.name) missingFields.push('name');
         
         console.error('Missing required fields:', missingFields);
@@ -119,8 +296,7 @@ export const OnboardingProvider = ({ children }) => {
 
       // Подготавливаем данные для отправки
       const registrationData = {
-        email: dataToUse.email,
-        password: dataToUse.password,
+        phone: dataToUse.phone,
         name: dataToUse.name,
         gender: dataToUse.gender,
         activityLevel: dataToUse.activityLevel,
@@ -156,6 +332,12 @@ export const OnboardingProvider = ({ children }) => {
         // Сохраняем токен и данные пользователя
         await saveAuthToken(response.data.access_token, response.data.user);
         
+        // Загружаем полный профиль с сервера
+        await loadUserProfile(response.data.access_token);
+
+        // Регистрируем устройство для уведомлений
+        await registerDeviceNotifications();
+        
         // Если использовали прямые данные, обновляем контекст
         if (directData) {
           updateMultipleFields(directData);
@@ -177,18 +359,26 @@ export const OnboardingProvider = ({ children }) => {
   /**
    * Вход пользователя
    */
-  const loginUser = async (email, password) => {
+  const loginUser = async (phone) => {
     try {
-      const response = await apiService.login({ email, password });
+      const response = await apiService.login({ phone });
 
       if (response.success && response.data) {
         // Сохраняем токен и данные пользователя
         await saveAuthToken(response.data.access_token, response.data.user);
+        
+        // Загружаем полный профиль с сервера
+        await loadUserProfile(response.data.access_token);
+
+        // Регистрируем устройство для уведомлений
+        await registerDeviceNotifications();
+        
         // Обновляем данные пользователя
         updateMultipleFields({
           email: response.data.user.email,
           name: response.data.user.name,
         });
+        
         return { success: true, data: response.data };
       } else {
         return { success: false, error: response.error };
@@ -206,8 +396,7 @@ export const OnboardingProvider = ({ children }) => {
     await clearAuthToken();
     // Сброс данных пользователя
     setUserData({
-      email: '',
-      password: '',
+      phone: '',
       name: '',
       gender: '',
       activityLevel: '',
@@ -220,6 +409,7 @@ export const OnboardingProvider = ({ children }) => {
       dietType: '',
       weightFluctuation: '',
     });
+    setUserProfile(null);
   };
 
   /**
@@ -241,6 +431,13 @@ export const OnboardingProvider = ({ children }) => {
       if (response.success && response.data) {
         // Сохраняем токен и данные пользователя
         await saveAuthToken(response.data.access_token, response.data.user);
+        
+        // Загружаем полный профиль с сервера
+        await loadUserProfile(response.data.access_token);
+
+        // Регистрируем устройство для уведомлений
+        await registerDeviceNotifications();
+        
         // Обновляем данные пользователя
         updateMultipleFields({
           email: response.data.user.email,
@@ -272,6 +469,12 @@ export const OnboardingProvider = ({ children }) => {
       loginUser,
       logoutUser,
       googleSignIn,
+      userProfile,
+      isLoadingProfile,
+      loadUserProfile,
+      loadCachedProfile,
+      updateProfileField,
+      updateUserProfile,
     }}>
       {children}
     </OnboardingContext.Provider>

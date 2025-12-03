@@ -6,68 +6,89 @@ import AuthInput from '../components/AuthInput';
 import BackButton from '../components/BackButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  validatePhoneByCountry,
+  formatPhoneForAPIByCountry,
+  formatPhoneWithMaskByCountry,
+  PhoneCountry,
+} from '../utils/phoneValidator';
+import { apiService } from '../services/api';
+import { WHATSAPP_PROFILE_ID, WHATSAPP_API_KEY } from '../config/api';
 
 const LoginScreen = ({ navigation }: any) => {
   const { loginUser } = useOnboarding();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [emailError, setEmailError] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const { t, language } = useLanguage();
+  const [phone, setPhone] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [phoneCountry, setPhoneCountry] = useState<PhoneCountry>(
+    language === 'en' ? 'en' : language === 'kz' ? 'kz' : 'ru'
+  );
 
-  const validateEmail = (email: string) => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
+  const countryOptions: { code: PhoneCountry; flag: string; dial: string }[] = [
+    { code: 'ru', flag: '🇷🇺', dial: '+7' },
+    { code: 'kz', flag: '🇰🇿', dial: '+7' },
+    { code: 'en', flag: '🇺🇸', dial: '+1' },
+  ];
+
+  const currentCountry = countryOptions.find((c) => c.code === phoneCountry) ?? countryOptions[0];
+  const [showCountryDropdown, setShowCountryDropdown] = useState(false);
+
+  const handleSelectCountry = (code: PhoneCountry) => {
+    setPhoneCountry(code);
+    setPhone('');
+    setPhoneError('');
+    setShowCountryDropdown(false);
+  };
+
+  const getPhonePlaceholder = () => {
+    if (phoneCountry === 'en') {
+      return '(555) 123-4567';
+    }
+    return '(999) 123-45-67';
   };
 
   const handleLogin = async () => {
     // Сброс ошибок
-    setEmailError('');
-    setPasswordError('');
+    setPhoneError('');
 
     // Валидация
     let hasError = false;
 
-    if (!email) {
-      setEmailError('Введите email');
+    if (!phone) {
+      setPhoneError(t('login.phoneError') as string);
       hasError = true;
-    } else if (!validateEmail(email)) {
-      setEmailError('Некорректный формат email');
-      hasError = true;
-    }
-
-    if (!password) {
-      setPasswordError('Введите пароль');
-      hasError = true;
-    } else if (password.length < 6) {
-      setPasswordError('Пароль должен быть минимум 6 символов');
+    } else if (!validatePhoneByCountry(phone, phoneCountry)) {
+      setPhoneError(t('login.phoneErrorFormat') as string);
       hasError = true;
     }
 
     if (hasError) return;
 
-    // Авторизация через API
+    // Теперь не ждём отправку кода здесь, сразу уходим на экран ввода кода.
+    // Отправка кода произойдёт на самом экране VerificationCodeScreen.
     setIsLoading(true);
-    
+
     try {
-      const result = await loginUser(email.trim().toLowerCase(), password);
-      
-      setIsLoading(false);
-      
-      if (result.success) {
-        Alert.alert('Успешно!', 'Вы успешно вошли в систему', [
-          { text: 'OK', onPress: () => navigation.navigate('Name') }
-        ]);
-      } else {
-        Alert.alert('Ошибка входа', result.error || 'Неверный email или пароль');
-      }
+      const formattedPhone = formatPhoneForAPIByCountry(phone, phoneCountry);
+      const phoneNumber = formattedPhone.replace(/\D/g, ''); // Только цифры (7XXXXXXXXXX)
+
+      navigation.navigate('VerificationCode', {
+        phone: phoneNumber,
+        mode: 'login',
+        apiPhone: formattedPhone,
+        sentCode: null,
+      });
     } catch (error) {
+      console.error('Login preparation error:', error);
+      Alert.alert(t('login.connectionError') as string, '');
+    } finally {
       setIsLoading(false);
-      Alert.alert('Ошибка', 'Произошла ошибка. Проверьте подключение к интернету.');
     }
   };
 
-  const isFormValid = email && password && validateEmail(email) && password.length >= 6;
+  const isFormValid = phone && validatePhoneByCountry(phone, phoneCountry);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -79,6 +100,7 @@ const LoginScreen = ({ navigation }: any) => {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          onScrollBeginDrag={() => setShowCountryDropdown(false)}
         >
           <BackButton onPress={() => navigation.goBack()} />
 
@@ -93,52 +115,67 @@ const LoginScreen = ({ navigation }: any) => {
                 <Text style={styles.emoji}>👋</Text>
               </LinearGradient>
             </View>
-            <Text style={styles.title}>С возвращением!</Text>
+            <Text style={styles.title}>{t('login.title')}</Text>
             <Text style={styles.subtitle}>
-              Войдите в аккаунт, чтобы продолжить свой путь
+              {t('login.subtitle')}
             </Text>
           </View>
 
           <View style={styles.formContainer}>
             <AuthInput
-              label="Email"
-              icon="✉️"
-              value={email}
+              label={t('login.phoneLabel') as string}
+              icon="📱"
+              value={phone}
               onChangeText={(text) => {
-                setEmail(text);
-                setEmailError('');
+                const formatted = formatPhoneWithMaskByCountry(text, phoneCountry);
+                setPhone(formatted);
+                setPhoneError('');
               }}
-              error={emailError}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoComplete="email"
-              textContentType="emailAddress"
-              placeholder="your@email.com"
+              error={phoneError}
+              keyboardType="phone-pad"
+              autoComplete="tel"
+              textContentType="telephoneNumber"
+              placeholder={getPhonePlaceholder()}
               placeholderTextColor="#9ca3af"
+              leftElement={
+                <View style={styles.countrySelectorWrapper}>
+                  <TouchableOpacity
+                    style={styles.countryButton}
+                    onPress={() => setShowCountryDropdown((prev) => !prev)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.countryFlag}>{currentCountry.flag}</Text>
+                    <Text style={styles.countryDial}>{currentCountry.dial}</Text>
+                    <Text style={styles.countryChevron}>▾</Text>
+                  </TouchableOpacity>
+                  {showCountryDropdown && (
+                    <View style={styles.countryDropdown}>
+                      {countryOptions.map((option) => (
+                        <TouchableOpacity
+                          key={option.code}
+                          style={[
+                            styles.countryDropdownItem,
+                            phoneCountry === option.code && styles.countryDropdownItemActive,
+                          ]}
+                          onPress={() => handleSelectCountry(option.code)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.countryFlag}>{option.flag}</Text>
+                          <Text
+                            style={[
+                              styles.countryDropdownText,
+                              phoneCountry === option.code && styles.countryDropdownTextActive,
+                            ]}
+                          >
+                            {option.dial}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              }
             />
-
-            <AuthInput
-              label="Пароль"
-              icon="🔒"
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                setPasswordError('');
-              }}
-              error={passwordError}
-              isPassword
-              autoComplete="password"
-              textContentType="password"
-              placeholder="••••••••"
-              placeholderTextColor="#9ca3af"
-            />
-
-            <TouchableOpacity 
-              style={styles.forgotButton}
-              onPress={() => Alert.alert('Восстановление пароля', 'Функция будет реализована')}
-            >
-              <Text style={styles.forgotText}>Забыли пароль?</Text>
-            </TouchableOpacity>
 
             <TouchableOpacity
               style={[
@@ -156,15 +193,15 @@ const LoginScreen = ({ navigation }: any) => {
                 style={styles.gradientButton}
               >
                 <Text style={styles.loginButtonText}>
-                  {isLoading ? 'Вход...' : 'Войти'}
+                  {isLoading ? t('login.loggingIn') : t('login.loginButton')}
                 </Text>
               </LinearGradient>
             </TouchableOpacity>
 
             <View style={styles.signupContainer}>
-              <Text style={styles.signupText}>Нет аккаунта? </Text>
-              <TouchableOpacity onPress={() => navigation.navigate('SignUp')}>
-                <Text style={styles.signupLink}>Зарегистрироваться</Text>
+              <Text style={styles.signupText}>{t('login.noAccount')}</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('Name')}>
+                <Text style={styles.signupLink}>{t('login.register')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -186,6 +223,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: 24,
     paddingBottom: 24,
+    overflow: 'visible',
   },
   headerContainer: {
     alignItems: 'center',
@@ -222,6 +260,8 @@ const styles = StyleSheet.create({
   },
   formContainer: {
     width: '100%',
+    overflow: 'visible',
+    zIndex: 1,
   },
   forgotButton: {
     alignSelf: 'flex-end',
@@ -242,6 +282,7 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
     elevation: 8,
     marginBottom: 24,
+    zIndex: 1,
   },
   loginButtonDisabled: {
     shadowOpacity: 0.1,
@@ -271,6 +312,72 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: COLORS.primary,
+  },
+  countrySelectorWrapper: {
+    position: 'relative',
+    zIndex: 9999,
+    elevation: 9999,
+  },
+  countryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(156,163,175,0.6)',
+    backgroundColor: '#F9FAFB',
+    marginRight: 4,
+  },
+  countryFlag: {
+    fontSize: 18,
+    marginRight: 6,
+  },
+  countryDial: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
+    marginRight: 4,
+  },
+  countryChevron: {
+    fontSize: 10,
+    color: COLORS.textLight,
+  },
+  countryDropdown: {
+    position: 'absolute',
+    top: 38,
+    left: 0,
+    minWidth: 100,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingVertical: 4,
+    marginTop: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    elevation: 9999,
+    zIndex: 10000,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+  },
+  countryDropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  countryDropdownItemActive: {
+    backgroundColor: 'rgba(65,77,84,0.08)',
+  },
+  countryDropdownText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
+    marginLeft: 6,
+  },
+  countryDropdownTextActive: {
+    color: COLORS.text,
   },
 });
 

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import GenderCard from '../components/GenderCard';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 // Используем PNG изображения через require
@@ -12,6 +13,7 @@ const womanBg = require('../../assets/woman.png');
 
 const GenderScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selectedGender, setSelectedGender] = useState(userData.gender);
 
   const handleSelect = (gender) => {
@@ -22,7 +24,7 @@ const GenderScreen = ({ navigation }) => {
     updateUserData('gender', genderForAPI);
     
     setTimeout(() => {
-      navigation.navigate('Workouts');
+      navigation.navigate('Source');
     }, 400);
   };
 
@@ -36,16 +38,16 @@ const GenderScreen = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Выберите ваш пол</Text>
+          <Text style={styles.title}>{t('gender.title')}</Text>
           <Text style={styles.subtitle}>
-            Это поможет нам составить персонализированную программу
+            {t('gender.subtitle')}
           </Text>
         </View>
 
         <View style={styles.cardsContainer}>
           <GenderCard
-            title="Мужской"
-            subtitle="Программа для мужчин"
+            title={t('gender.male')}
+            subtitle={t('gender.maleSubtitle')}
             emoji="💪"
             gradient={['#3b82f6', '#2563eb']}
             image={manBg}
@@ -54,8 +56,8 @@ const GenderScreen = ({ navigation }) => {
           />
           
           <GenderCard
-            title="Женский"
-            subtitle="Программа для женщин"
+            title={t('gender.female')}
+            subtitle={t('gender.femaleSubtitle')}
             emoji="✨"
             gradient={['#ec4899', '#db2777']}
             image={womanBg}
@@ -66,7 +68,7 @@ const GenderScreen = ({ navigation }) => {
 
         <View style={styles.infoContainer}>
           <Text style={styles.infoText}>
-            💡 Вы сможете изменить эти данные позже в настройках
+            {t('gender.info')}
           </Text>
         </View>
       </ScrollView>

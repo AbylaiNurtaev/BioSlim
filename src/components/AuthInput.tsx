@@ -6,12 +6,15 @@ import Animated, {
   interpolateColor,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { formatPhoneWithMask } from '../utils/phoneValidator';
 
 interface AuthInputProps extends TextInputProps {
   label: string;
   icon: string;
   error?: string;
   isPassword?: boolean;
+  isPhone?: boolean; // Флаг для маски телефона (по умолчанию российская)
+  leftElement?: React.ReactNode; // Дополнительный элемент слева от инпута (например, выбор страны)
 }
 
 export default function AuthInput({
@@ -19,6 +22,8 @@ export default function AuthInput({
   icon,
   error,
   isPassword = false,
+  isPhone = false,
+  leftElement,
   value,
   onChangeText,
   ...props
@@ -72,10 +77,23 @@ export default function AuthInput({
         </View>
 
         <View style={styles.inputContainer}>
+        {leftElement && (
+          <View style={styles.leftElementContainer}>
+            {leftElement}
+          </View>
+        )}
           <TextInput
             style={styles.input}
             value={value}
-            onChangeText={onChangeText}
+            onChangeText={(text) => {
+              if (isPhone && onChangeText) {
+                // Применяем маску для телефона
+                const formatted = formatPhoneWithMask(text);
+                onChangeText(formatted);
+              } else if (onChangeText) {
+                onChangeText(text);
+              }
+            }}
             onFocus={() => setIsFocused(true)}
             onBlur={() => setIsFocused(false)}
             selectionColor="#414D54"
@@ -122,6 +140,8 @@ export default function AuthInput({
 const styles = StyleSheet.create({
   wrapper: {
     marginBottom: 20,
+    overflow: 'visible',
+    zIndex: 9998,
   },
   container: {
     backgroundColor: '#FFFFFF',
@@ -134,7 +154,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 12,
     elevation: 3,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   focusGradient: {
     position: 'absolute',
@@ -160,6 +180,12 @@ const styles = StyleSheet.create({
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  leftElementContainer: {
+    marginRight: 8,
+    overflow: 'visible',
+    zIndex: 9999,
+    elevation: 9999,
   },
   input: {
     fontSize: 17,

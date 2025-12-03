@@ -4,10 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import SpeedSelector from '../components/SpeedSelector';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const SpeedScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.speed);
 
   const goalType = userData.goal; // 'lose', 'gain', or 'maintain'
@@ -15,29 +17,29 @@ const SpeedScreen = ({ navigation }) => {
   const speeds = [
     {
       value: 'slow',
-      label: 'Медленно',
-      subtitle: 'Комфортный темп',
+      label: t('speed.slow'),
+      subtitle: t('speed.slowSubtitle'),
       emoji: '🐢',
-      weeklyChange: '±0.25 кг',
-      duration: 'в неделю',
+      weeklyChange: t('speed.slowChange'),
+      duration: t('speed.weekly'),
       color: '#10b981',
     },
     {
       value: 'moderate',
-      label: 'Умеренно',
-      subtitle: 'Оптимальный баланс',
+      label: t('speed.moderate'),
+      subtitle: t('speed.moderateSubtitle'),
       emoji: '🚶',
-      weeklyChange: '±0.5 кг',
-      duration: 'в неделю',
+      weeklyChange: t('speed.moderateChange'),
+      duration: t('speed.weekly'),
       color: '#f59e0b',
     },
     {
       value: 'fast',
-      label: 'Быстро',
-      subtitle: 'Интенсивный подход',
+      label: t('speed.fast'),
+      subtitle: t('speed.fastSubtitle'),
       emoji: '🏃',
-      weeklyChange: '±0.75 кг',
-      duration: 'в неделю',
+      weeklyChange: t('speed.fastChange'),
+      duration: t('speed.weekly'),
       color: '#ef4444',
     },
   ];
@@ -51,26 +53,26 @@ const SpeedScreen = ({ navigation }) => {
   };
 
   const getGoalInfo = () => {
-    if (goalType === 'lose') {
+    if (goalType === 'lose' || goalType === 'похудение') {
       return {
-        title: 'Скорость похудения',
-        subtitle: 'Выберите темп снижения веса',
+        title: t('speed.titleLose'),
+        subtitle: t('speed.subtitleLose'),
         icon: '🔥',
-        tip: 'Рекомендуем умеренный темп для устойчивых результатов без вреда здоровью',
+        tip: t('speed.tipLose'),
       };
-    } else if (goalType === 'gain') {
+    } else if (goalType === 'gain' || goalType === 'набор массы') {
       return {
-        title: 'Скорость набора массы',
-        subtitle: 'Выберите темп увеличения веса',
+        title: t('speed.titleGain'),
+        subtitle: t('speed.subtitleGain'),
         icon: '💪',
-        tip: 'Медленный набор массы обеспечивает больше мышц и меньше жира',
+        tip: t('speed.tipGain'),
       };
     } else {
       return {
-        title: 'Поддержание формы',
-        subtitle: 'Выберите допустимые колебания веса',
+        title: t('speed.titleMaintain'),
+        subtitle: t('speed.subtitleMaintain'),
         icon: '⚖️',
-        tip: 'Небольшие колебания веса — это нормально при поддержании формы',
+        tip: t('speed.tipMaintain'),
       };
     }
   };
@@ -106,7 +108,7 @@ const SpeedScreen = ({ navigation }) => {
         <View style={styles.recommendationBox}>
           <View style={styles.recommendationHeader}>
             <Text style={styles.recommendationIcon}>👨‍⚕️</Text>
-            <Text style={styles.recommendationTitle}>Рекомендация эксперта</Text>
+            <Text style={styles.recommendationTitle}>{t('speed.recommendation')}</Text>
           </View>
           <Text style={styles.recommendationText}>{goalInfo.tip}</Text>
         </View>
@@ -114,7 +116,7 @@ const SpeedScreen = ({ navigation }) => {
         <View style={styles.infoContainer}>
           <Text style={styles.infoIcon}>💡</Text>
           <Text style={styles.infoText}>
-            Выбранный темп влияет на ваш ежедневный план питания и тренировок
+            {t('speed.info')}
           </Text>
         </View>
       </ScrollView>

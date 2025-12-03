@@ -17,20 +17,38 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.calify.app"
+      "bundleIdentifier": "com.calify.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Разрешите доступ к камере для сканирования еды",
+        "NSPhotoLibraryUsageDescription": "Разрешите доступ к галерее для выбора фото еды",
+        "NSHealthShareUsageDescription": "Разрешите доступ к Apple Health, чтобы отображать шаги и активность",
+        "NSHealthUpdateUsageDescription": "Разрешите обновление данных активности для более точных рекомендаций"
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "package": "com.calify.app"
+      "package": "com.calify.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.BODY_SENSORS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Разрешите доступ к камере для сканирования еды"
+        }
+      ]
     ]
   }
 }

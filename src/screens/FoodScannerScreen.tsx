@@ -1,0 +1,645 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, Dimensions, Platform } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import { Image, Edit3 } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { COLORS } from '../constants/colors';
+import { apiService, MealType } from '../services/api';
+import { useOnboarding } from '../context/OnboardingContext';
+import { BlurView } from 'expo-blur';
+import { getMealTypeByTime, isValidMealType } from '../utils/mealType';
+import { useLanguage } from '../context/LanguageContext';
+
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+interface ScannerCornerProps {
+  position: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+  animated?: boolean;
+}
+
+// Красивые анимированные уголки сканера
+const CORNER_THICKNESS = 8;
+const CORNER_RADIUS = 18;
+
+const ScannerCorner = ({ position, animated = false }: ScannerCornerProps) => {
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (animated) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(scaleAnim, {
+            toValue: 1.1,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+          Animated.timing(scaleAnim, {
+            toValue: 1,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+    }
+  }, [animated]);
+
+  const cornerStyles = {
+    topLeft: { top: 0, left: 0, borderTopWidth: CORNER_THICKNESS, borderLeftWidth: CORNER_THICKNESS },
+    topRight: { top: 0, right: 0, borderTopWidth: CORNER_THICKNESS, borderRightWidth: CORNER_THICKNESS },
+    bottomLeft: { bottom: 0, left: 0, borderBottomWidth: CORNER_THICKNESS, borderLeftWidth: CORNER_THICKNESS },
+    bottomRight: { bottom: 0, right: 0, borderBottomWidth: CORNER_THICKNESS, borderRightWidth: CORNER_THICKNESS },
+  };
+
+  return (
+    <Animated.View
+      style={[
+        styles.scannerCorner,
+        cornerStyles[position],
+        animated && { transform: [{ scale: scaleAnim }] },
+      ]}
+    />
+  );
+};
+
+// Сканирующая линия
+const ScanningLine = () => {
+  const translateY = useRef(new Animated.Value(0)).current;
+  const opacity = useRef(new Animated.Value(0.8)).current;
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(translateY, {
+            toValue: 300,
+            duration: 2000,
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: 0,
+            duration: 2000,
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(opacity, {
+            toValue: 1,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+          Animated.timing(opacity, {
+            toValue: 0.6,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+        ]),
+      ])
+    ).start();
+  }, []);
+
+  return (
+    <Animated.View
+      style={[
+        styles.scanLine,
+        {
+          transform: [{ translateY }],
+          opacity,
+        },
+      ]}
+    >
+      <LinearGradient
+        colors={['transparent', 'rgba(255, 255, 255, 0.9)', 'rgba(255, 255, 255, 0.9)', 'transparent']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.scanLineGradient}
+      />
+    </Animated.View>
+  );
+};
+
+const FoodScannerScreen = ({ navigation, route }: any) => {
+  const { authToken } = useOnboarding();
+  const { t } = useLanguage();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [isScanning, setIsScanning] = useState(false);
+  const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const cameraRef = useRef<any>(null);
+  const routeMealType = route?.params?.mealType;
+  const mealType: MealType = isValidMealType(routeMealType) ? routeMealType : getMealTypeByTime();
+  const selectedDate = route?.params?.date || new Date().toISOString().split('T')[0];
+
+  // Анимация для "Scanning..."
+  const scanTextAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (isScanning) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(scanTextAnim, {
+            toValue: 1,
+            duration: 800,
+            useNativeDriver: true,
+          }),
+          Animated.timing(scanTextAnim, {
+            toValue: 0,
+            duration: 800,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+    }
+  }, [isScanning]);
+
+  useEffect(() => {
+    if (!permission?.granted) {
+      requestPermission();
+    }
+  }, [permission]);
+
+  const analyzeImage = async (imageUri: string) => {
+    if (!authToken) {
+      Alert.alert(t('foodAnalysis.error') as string, t('login.connectionError') as string);
+      return;
+    }
+
+    setIsScanning(true);
+    setCapturedImage(imageUri);
+
+    try {
+      // Сжимаем изображение для API
+      const manipResult = await ImageManipulator.manipulateAsync(
+        imageUri,
+        [{ resize: { width: 800 } }],
+        { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
+      );
+
+      const response = await fetch(manipResult.uri);
+      const blob = await response.blob();
+
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        let base64data = reader.result as string;
+
+        if (base64data.includes('base64,')) {
+          base64data = base64data.split('base64,')[1];
+        }
+
+        console.log('Image size (base64):', Math.round(base64data.length / 1024), 'KB');
+
+        const result = await apiService.analyzeFoodImage(authToken, base64data);
+
+        setIsScanning(false);
+
+        if (result.success && result.data) {
+          const foodData = result.data.data || result.data;
+
+          navigation.navigate('FoodAnalysis', {
+            analysisData: foodData,
+            imageUri: imageUri,
+            mealType: mealType,
+            date: selectedDate,
+          });
+        } else {
+          Alert.alert(
+            t('foodAnalysis.error') as string,
+            result.error || (t('foodScanner.errorDesc') as string)
+          );
+        }
+      };
+
+      reader.readAsDataURL(blob);
+    } catch (error: any) {
+      setIsScanning(false);
+      setCapturedImage(null);
+      Alert.alert(t('foodAnalysis.error') as string, t('foodScanner.errorDesc') as string);
+      console.error('Image analysis error:', error);
+    }
+  };
+
+  const handleTakePhoto = async () => {
+    if (!cameraRef.current) return;
+
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.8,
+        skipProcessing: false,
+      });
+
+      if (photo?.uri) {
+        analyzeImage(photo.uri);
+      }
+    } catch (error) {
+      console.error('Error taking photo:', error);
+      Alert.alert(t('foodAnalysis.error') as string, t('foodScanner.errorDesc') as string);
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert(t('foodScanner.permissionRequired') as string, t('addMeal.permissionDesc') as string);
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+      allowsEditing: false,
+    });
+
+    if (!result.canceled && result.assets[0]) {
+      analyzeImage(result.assets[0].uri);
+    }
+  };
+
+  const handleManualEntry = () => {
+    navigation.navigate('AddManualMeal', { mealType, date: selectedDate });
+  };
+
+  if (!permission) {
+    return (
+      <View style={styles.permissionContainer}>
+        <Text style={styles.permissionText}>{t('foodScanner.loadingCamera') as string}</Text>
+      </View>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <View style={styles.permissionContainer}>
+        <Text style={styles.permissionEmoji}>📸</Text>
+        <Text style={styles.permissionTitle}>{t('foodScanner.cameraAccess') as string}</Text>
+        <Text style={styles.permissionSubtitle}>
+          {t('foodScanner.cameraAccessDesc') as string}
+        </Text>
+        <TouchableOpacity style={styles.permissionButton} onPress={requestPermission}>
+          <LinearGradient
+            colors={[COLORS.primary, '#E85A2E']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.permissionButtonGradient}
+          >
+            <Text style={styles.permissionButtonText}>{t('foodScanner.allowAccess') as string}</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // Экран сканирования с захваченным изображением
+  if (isScanning && capturedImage) {
+    const scanTextOpacity = scanTextAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0.5, 1],
+    });
+
+    return (
+      <View style={styles.scanningContainer}>
+        <Animated.Image
+          source={{ uri: capturedImage }}
+          style={styles.scanningImage}
+          resizeMode="cover"
+        />
+
+        <View style={styles.scanningOverlay}>
+          {/* Рамка сканера */}
+          <View style={styles.scanFrame}>
+            <ScannerCorner position="topLeft" animated />
+            <ScannerCorner position="topRight" animated />
+            <ScannerCorner position="bottomLeft" animated />
+            <ScannerCorner position="bottomRight" animated />
+            <ScanningLine />
+          </View>
+
+          {/* Текст "Scanning..." */}
+          <View style={styles.scanTextContainer}>
+            <BlurView intensity={80} tint="dark" style={styles.scanTextBadge}>
+              <Animated.View style={{ opacity: scanTextOpacity }}>
+                <Text style={styles.scanningText}>{t('foodScanner.analyzing') as string}</Text>
+              </Animated.View>
+            </BlurView>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <CameraView
+        ref={cameraRef}
+        style={styles.camera}
+        facing="back"
+      >
+        {/* Верхняя панель с кнопкой закрытия */}
+        <View style={styles.topBar}>
+          <BlurView intensity={40} tint="dark" style={styles.topBarBlur}>
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => navigation.goBack()}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.closeButtonText}>✕</Text>
+            </TouchableOpacity>
+            <Text style={styles.topBarTitle}>{t('foodScanner.title') as string}</Text>
+            <View style={{ width: 40 }} />
+          </BlurView>
+        </View>
+
+        {/* Рамка сканера */}
+        <View style={styles.scannerFrame}>
+          <ScannerCorner position="topLeft" />
+          <ScannerCorner position="topRight" />
+          <ScannerCorner position="bottomLeft" />
+          <ScannerCorner position="bottomRight" />
+
+          <View style={styles.scannerInner}>
+            <Text style={styles.scannerHint}>{t('foodScanner.subtitle') as string}</Text>
+          </View>
+        </View>
+
+        {/* Нижняя панель с кнопками */}
+        <View style={styles.bottomBar}>
+          <BlurView intensity={60} tint="dark" style={styles.bottomBarBlur}>
+            <View style={styles.controlsContainer}>
+              {/* Кнопка галереи */}
+              <TouchableOpacity
+                style={styles.sideButton}
+                onPress={handlePickFromGallery}
+                activeOpacity={0.7}
+              >
+                <View style={styles.sideButtonInner}>
+                  <Image size={28} color="#FFFFFF" strokeWidth={2} />
+                </View>
+              </TouchableOpacity>
+
+              {/* Кнопка съемки */}
+              <TouchableOpacity
+                style={styles.captureButton}
+                onPress={handleTakePhoto}
+                activeOpacity={0.8}
+              >
+                <View style={styles.captureButtonOuter}>
+                  <View style={styles.captureButtonInner} />
+                </View>
+              </TouchableOpacity>
+
+              {/* Кнопка ручного ввода */}
+              <TouchableOpacity
+                style={styles.sideButton}
+                onPress={handleManualEntry}
+                activeOpacity={0.7}
+              >
+                <View style={styles.sideButtonInner}>
+                  <Edit3 size={28} color="#FFFFFF" strokeWidth={2} />
+                </View>
+              </TouchableOpacity>
+            </View>
+          </BlurView>
+        </View>
+      </CameraView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  camera: {
+    flex: 1,
+  },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
+  topBarBlur: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: Platform.OS === 'ios' ? 60 : 40,
+    paddingBottom: 16,
+    paddingHorizontal: 20,
+  },
+  closeButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeButtonText: {
+    fontSize: 24,
+    color: '#FFFFFF',
+    fontWeight: '400',
+  },
+  topBarTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  scannerFrame: {
+    position: 'absolute',
+    top: SCREEN_HEIGHT * 0.25,
+    left: (SCREEN_WIDTH - 320) / 2,
+    width: 320,
+    height: 320,
+    zIndex: 5,
+  },
+  scannerCorner: {
+    position: 'absolute',
+    width: 72,
+    height: 72,
+    borderColor: '#FFFFFF',
+    borderRadius: CORNER_RADIUS,
+  },
+  scannerInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: 20,
+  },
+  scannerHint: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    textAlign: 'center',
+    textShadowColor: 'rgba(0, 0, 0, 0.8)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  bottomBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
+  bottomBarBlur: {
+    paddingTop: 24,
+    paddingBottom: Platform.OS === 'ios' ? 40 : 24,
+    paddingHorizontal: 20,
+  },
+  controlsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sideButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sideButtonInner: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+  },
+  captureButton: {
+    width: 80,
+    height: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captureButtonOuter: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  captureButtonInner: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.6)',
+  },
+  scanningContainer: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  scanningImage: {
+    width: SCREEN_WIDTH,
+    height: SCREEN_HEIGHT,
+    position: 'absolute',
+  },
+  scanningOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanFrame: {
+    width: 340,
+    height: 340,
+    position: 'relative',
+  },
+  scanLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 3,
+    zIndex: 10,
+  },
+  scanLineGradient: {
+    flex: 1,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  scanTextContainer: {
+    position: 'absolute',
+    top: SCREEN_HEIGHT * 0.22,
+    alignSelf: 'center',
+  },
+  scanTextBadge: {
+    paddingVertical: 14,
+    paddingHorizontal: 28,
+    borderRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  scanningText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textAlign: 'center',
+    letterSpacing: 1,
+  },
+  permissionContainer: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+  },
+  permissionEmoji: {
+    fontSize: 80,
+    marginBottom: 24,
+  },
+  permissionTitle: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: COLORS.text,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  permissionSubtitle: {
+    fontSize: 16,
+    color: COLORS.textLight,
+    textAlign: 'center',
+    marginBottom: 32,
+    lineHeight: 24,
+  },
+  permissionButton: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  permissionButtonGradient: {
+    paddingVertical: 16,
+    paddingHorizontal: 48,
+  },
+  permissionButtonText: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  permissionText: {
+    fontSize: 16,
+    color: COLORS.textLight,
+  },
+});
+
+export default FoodScannerScreen;
+

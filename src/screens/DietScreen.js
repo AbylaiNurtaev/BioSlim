@@ -4,68 +4,75 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import DietCard from '../components/DietCard';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const DietScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.diet);
+
+  const getDietTags = (dietKey) => {
+    const tags = t(`diet.${dietKey}Tags`);
+    return Array.isArray(tags) ? tags : [];
+  };
 
   const diets = [
     {
       value: 'classic',
-      title: 'Сбалансированное питание',
-      description: 'Разнообразный рацион без ограничений',
+      title: t('diet.classic'),
+      description: t('diet.classicDesc'),
       emoji: '🍽️',
       color: '#3b82f6',
-      tags: ['Мясо', 'Рыба', 'Овощи', 'Фрукты'],
+      tags: getDietTags('classic'),
     },
     {
       value: 'vegetarian',
-      title: 'Вегетарианство',
-      description: 'Без мяса и рыбы',
+      title: t('diet.vegetarian'),
+      description: t('diet.vegetarianDesc'),
       emoji: '🥗',
       color: '#10b981',
-      tags: ['Яйца', 'Молочные', 'Овощи', 'Зерновые'],
+      tags: getDietTags('vegetarian'),
     },
     {
       value: 'vegan',
-      title: 'Веганство',
-      description: 'Только растительная пища',
+      title: t('diet.vegan'),
+      description: t('diet.veganDesc'),
       emoji: '🌱',
       color: '#22c55e',
-      tags: ['Растения', 'Орехи', 'Злаки', 'Бобовые'],
+      tags: getDietTags('vegan'),
     },
     {
       value: 'keto',
-      title: 'Кето-диета',
-      description: 'Низкоуглеводное питание',
+      title: t('diet.keto'),
+      description: t('diet.ketoDesc'),
       emoji: '🥑',
       color: '#8b5cf6',
-      tags: ['Жиры', 'Белки', 'Низкие углеводы'],
+      tags: getDietTags('keto'),
     },
     {
       value: 'paleo',
-      title: 'Палео',
-      description: 'Питание как у предков',
+      title: t('diet.paleo'),
+      description: t('diet.paleoDesc'),
       emoji: '🥩',
       color: '#f59e0b',
-      tags: ['Мясо', 'Овощи', 'Орехи', 'Семена'],
+      tags: getDietTags('paleo'),
     },
     {
       value: 'mediterranean',
-      title: 'Средиземноморская',
-      description: 'Рыба, оливковое масло, овощи',
+      title: t('diet.mediterranean'),
+      description: t('diet.mediterraneanDesc'),
       emoji: '🐟',
       color: '#06b6d4',
-      tags: ['Рыба', 'Оливковое масло', 'Овощи'],
+      tags: getDietTags('mediterranean'),
     },
     {
       value: 'other',
-      title: 'Другое',
-      description: 'Индивидуальный план питания',
+      title: t('diet.other'),
+      description: t('diet.otherDesc'),
       emoji: '🍴',
       color: '#6b7280',
-      tags: ['Свой подход', 'Персонализация'],
+      tags: getDietTags('other'),
     },
   ];
 
@@ -103,9 +110,9 @@ const DietScreen = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Ваш тип питания</Text>
+          <Text style={styles.title}>{t('diet.title')}</Text>
           <Text style={styles.subtitle}>
-            Выберите стиль питания для персонализированных рецептов
+            {t('diet.subtitle')}
           </Text>
         </View>
 
@@ -127,7 +134,7 @@ const DietScreen = ({ navigation }) => {
         <View style={styles.infoContainer}>
           <Text style={styles.infoIcon}>🥗</Text>
           <Text style={styles.infoText}>
-            Мы подберем рецепты и макронутриенты согласно вашему стилю питания
+            {t('diet.info')}
           </Text>
         </View>
       </ScrollView>

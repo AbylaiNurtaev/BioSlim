@@ -4,39 +4,41 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import OptionCard from '../components/OptionCard';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const WorkoutsScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.workoutsPerWeek);
 
   const options = [
     { 
       value: '0', 
-      label: 'Не тренируюсь', 
+      label: t('workoutActivity.none'), 
       emoji: '🛋️',
-      description: 'Начинаем с нуля',
+      description: t('workoutActivity.noneDesc'),
       color: '#94a3b8',
     },
     { 
       value: '1-2', 
-      label: '1-2 раза в неделю', 
+      label: t('workoutActivity.low'), 
       emoji: '💪',
-      description: 'Легкая активность',
+      description: t('workoutActivity.lowDesc'),
       color: '#06b6d4',
     },
     { 
       value: '3-4', 
-      label: '3-4 раза в неделю', 
+      label: t('workoutActivity.medium'), 
       emoji: '🏃',
-      description: 'Средняя активность',
+      description: t('workoutActivity.mediumDesc'),
       color: '#10b981',
     },
     { 
       value: '5+', 
-      label: '5+ раз в неделю', 
+      label: t('workoutActivity.high'), 
       emoji: '🏋️',
-      description: 'Высокая активность',
+      description: t('workoutActivity.highDesc'),
       color: '#f59e0b',
     },
   ];
@@ -72,9 +74,9 @@ const WorkoutsScreen = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Уровень активности</Text>
+          <Text style={styles.title}>{t('workoutActivity.title')}</Text>
           <Text style={styles.subtitle}>
-            Сколько раз в неделю вы занимаетесь спортом?
+            {t('workoutActivity.subtitle')}
           </Text>
         </View>
 
@@ -94,7 +96,7 @@ const WorkoutsScreen = ({ navigation }) => {
 
         <View style={styles.infoContainer}>
           <Text style={styles.infoText}>
-            💡 Это влияет на расчет вашей дневной нормы калорий
+            {t('workoutActivity.info')}
           </Text>
         </View>
       </ScrollView>

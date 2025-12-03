@@ -4,47 +4,49 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import GoalCard from '../components/GoalCard';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const GoalScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.goal);
 
   const goals = [
     {
       value: 'lose',
-      title: 'Похудеть',
-      description: 'Снизить процент жира',
+      title: t('goal.lose'),
+      description: t('goal.loseDesc'),
       emoji: '🔥',
       gradient: ['#f43f5e', '#dc2626'],
       benefits: [
-        'Дефицит калорий',
-        'Жиросжигающие тренировки',
-        'Контроль макронутриентов',
+        t('goal.loseBenefit1'),
+        t('goal.loseBenefit2'),
+        t('goal.loseBenefit3'),
       ],
     },
     {
       value: 'gain',
-      title: 'Набрать массу',
-      description: 'Увеличить мышечную массу',
+      title: t('goal.gain'),
+      description: t('goal.gainDesc'),
       emoji: '💪',
       gradient: ['#3b82f6', '#1d4ed8'],
       benefits: [
-        'Профицит калорий',
-        'Силовые тренировки',
-        'Увеличение белка',
+        t('goal.gainBenefit1'),
+        t('goal.gainBenefit2'),
+        t('goal.gainBenefit3'),
       ],
     },
     {
       value: 'maintain',
-      title: 'Поддерживать форму',
-      description: 'Сохранить текущий вес',
+      title: t('goal.maintain'),
+      description: t('goal.maintainDesc'),
       emoji: '⚖️',
       gradient: ['#10b981', '#059669'],
       benefits: [
-        'Баланс калорий',
-        'Регулярные тренировки',
-        'Здоровое питание',
+        t('goal.maintainBenefit1'),
+        t('goal.maintainBenefit2'),
+        t('goal.maintainBenefit3'),
       ],
     },
   ];
@@ -84,9 +86,9 @@ const GoalScreen = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Ваша главная цель</Text>
+          <Text style={styles.title}>{t('goal.title')}</Text>
           <Text style={styles.subtitle}>
-            Выберите направление для персонализированной программы
+            {t('goal.subtitle')}
           </Text>
         </View>
 
@@ -108,7 +110,7 @@ const GoalScreen = ({ navigation }) => {
         <View style={styles.infoContainer}>
           <Text style={styles.infoIcon}>💡</Text>
           <Text style={styles.infoText}>
-            Не беспокойтесь! Вы сможете изменить цель в любой момент в настройках
+            {t('goal.info')}
           </Text>
         </View>
       </ScrollView>

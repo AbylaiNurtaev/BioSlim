@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 import { apiService } from '../services/api';
 
 const ResultsScreen = ({ navigation }) => {
   const { userData, authToken } = useOnboarding();
+  const { t } = useLanguage();
   const [isLoading, setIsLoading] = useState(false);
 
   // Простой расчет калорий (можно улучшить формулой Mifflin-St Jeor)
@@ -64,31 +66,31 @@ const ResultsScreen = ({ navigation }) => {
         .then(response => {
           setIsLoading(false);
           if (response.success) {
-            Alert.alert(
-              'Отлично! 🎉',
-              'Ваш профиль обновлен! Теперь мы можем предложить вам персонализированную программу.',
-              [{ text: 'Начать', onPress: () => navigation.navigate('Welcome') }]
-            );
+            // Переход на главный экран приложения
+            navigation.reset({
+              index: 0,
+              routes: [{ name: 'Main' }],
+            });
           } else {
-            Alert.alert(
-              'Информация',
-              'Данные сохранены локально. Вы можете начать использовать приложение!',
-              [{ text: 'Начать', onPress: () => navigation.navigate('Welcome') }]
-            );
+            // Переход на главный экран даже если обновление профиля не удалось
+            navigation.reset({
+              index: 0,
+              routes: [{ name: 'Main' }],
+            });
           }
         })
         .catch(error => {
           setIsLoading(false);
-          Alert.alert(
-            'Информация',
-            'Данные сохранены локально. Вы можете начать использовать приложение!',
-            [{ text: 'Начать', onPress: () => navigation.navigate('Welcome') }]
-          );
+          // Переход на главный экран даже при ошибке
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Main' }],
+          });
         });
     } else {
       // Пользователь не авторизован - данные опроса сохранены в контексте
       // Переходим к регистрации, где они автоматически будут отправлены
-      navigation.navigate('Register');
+      navigation.navigate('SignUp');
     }
   };
 
@@ -97,52 +99,52 @@ const ResultsScreen = ({ navigation }) => {
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.headerContainer}>
           <Text style={styles.emoji}>🎉</Text>
-          <Text style={styles.title}>Ваш план готов!</Text>
-          <Text style={styles.subtitle}>На основе ваших данных мы создали индивидуальный план</Text>
+          <Text style={styles.title}>{t('results.title')}</Text>
+          <Text style={styles.subtitle}>{t('results.subtitle')}</Text>
         </View>
 
         <View style={styles.resultCard}>
           <View style={styles.resultRow}>
-            <Text style={styles.resultLabel}>Ваш текущий вес</Text>
+            <Text style={styles.resultLabel}>{t('results.currentWeight')}</Text>
             <Text style={styles.resultValue}>{userData.weight} кг</Text>
           </View>
           
           <View style={styles.divider} />
           
           <View style={styles.resultRow}>
-            <Text style={styles.resultLabel}>Целевой вес</Text>
+            <Text style={styles.resultLabel}>{t('results.targetWeight')}</Text>
             <Text style={styles.resultValue}>{userData.targetWeight || userData.weight} кг</Text>
           </View>
           
           <View style={styles.divider} />
           
           <View style={styles.resultRow}>
-            <Text style={styles.resultLabel}>Дневная норма калорий</Text>
+            <Text style={styles.resultLabel}>{t('results.dailyCalories')}</Text>
             <Text style={styles.resultValue}>{calculateCalories()} ккал</Text>
           </View>
           
           <View style={styles.divider} />
           
           <View style={styles.resultRow}>
-            <Text style={styles.resultLabel}>Тренировки в неделю</Text>
+            <Text style={styles.resultLabel}>{t('results.workoutsPerWeek')}</Text>
             <Text style={styles.resultValue}>{userData.workoutsPerWeek || '0'}</Text>
           </View>
         </View>
 
         <View style={styles.successStoriesContainer}>
-          <Text style={styles.successTitle}>Истории успеха наших пользователей</Text>
+          <Text style={styles.successTitle}>{t('results.successStories')}</Text>
           <View style={styles.successCard}>
             <Text style={styles.successText}>
-              "За 3 месяца я сбросил 12 кг и чувствую себя потрясающе! Приложение помогло мне контролировать калории и достичь своей цели." 
+              {t('results.story1')}
             </Text>
-            <Text style={styles.successAuthor}>- Алексей, -12 кг</Text>
+            <Text style={styles.successAuthor}>{t('results.author1')}</Text>
           </View>
           
           <View style={styles.successCard}>
             <Text style={styles.successText}>
-              "Я всегда мечтала быть в форме. С этим приложением я набрала здоровый вес и мышечную массу!"
+              {t('results.story2')}
             </Text>
-            <Text style={styles.successAuthor}>- Мария, +8 кг</Text>
+            <Text style={styles.successAuthor}>{t('results.author2')}</Text>
           </View>
         </View>
 
@@ -155,7 +157,7 @@ const ResultsScreen = ({ navigation }) => {
             <ActivityIndicator color={COLORS.white} />
           ) : (
             <Text style={styles.buttonText}>
-              {authToken ? 'Сохранить и продолжить' : 'Продолжить к регистрации'}
+              {authToken ? t('results.saveContinue') : t('results.continueRegister')}
             </Text>
           )}
         </TouchableOpacity>

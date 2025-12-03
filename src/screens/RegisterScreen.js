@@ -45,7 +45,7 @@ const RegisterScreen = ({ navigation }) => {
       responseType: AuthSession.ResponseType.IdToken,
       usePKCE: false, // Для implicit flow не нужен PKCE
       extraParams: {
-        // Дополнительные параметры для более стабильной работы
+        // Дополнительные параметры для более стабильной работыМ
         access_type: 'offline',
         prompt: 'select_account', // Всегда показывать выбор аккаунта
       },

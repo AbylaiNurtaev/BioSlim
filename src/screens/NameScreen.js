@@ -3,10 +3,12 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingVi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const NameScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
+  const { t } = useLanguage();
   const [name, setName] = useState(userData.name);
 
   const handleNext = () => {
@@ -27,14 +29,14 @@ const NameScreen = ({ navigation }) => {
         style={styles.content}
       >
         <View style={styles.headerContainer}>
-          <Text style={styles.title}>Как вас зовут?</Text>
-          <Text style={styles.subtitle}>Мы хотим узнать вас лучше</Text>
+          <Text style={styles.title}>{t('name.title')}</Text>
+          <Text style={styles.subtitle}>{t('name.subtitle')}</Text>
         </View>
 
         <View style={styles.inputContainer}>
           <TextInput
             style={styles.input}
-            placeholder="Введите ваше имя"
+            placeholder={t('name.placeholder')}
             placeholderTextColor={COLORS.textLight}
             value={name}
             onChangeText={setName}
@@ -47,7 +49,7 @@ const NameScreen = ({ navigation }) => {
           onPress={handleNext}
           disabled={!name}
         >
-          <Text style={styles.buttonText}>Далее</Text>
+          <Text style={styles.buttonText}>{t('name.nextButton')}</Text>
         </TouchableOpacity>
       </KeyboardAvoidingView>
     </SafeAreaView>
