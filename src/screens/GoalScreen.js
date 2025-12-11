@@ -1,16 +1,49 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import GoalCard from '../components/GoalCard';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+
 const GoalScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.goal);
+  
+  // Определяем пол пользователя
+  const gender = userData.gender || 'мужской';
+  const isMale = gender === 'мужской' || gender === 'male';
+  const insets = useSafeAreaInsets();
+  
+  // Вычисляем доступную высоту для контента
+  const availableHeight = SCREEN_HEIGHT - insets.top - insets.bottom - 180;
+  const isSmallScreen = SCREEN_HEIGHT < 800;
+  const isVerySmallScreen = SCREEN_HEIGHT < 700;
+  
+  // Адаптивная высота карточек для премиального дизайна
+  let cardHeight = 220; // Базовая высота
+  if (isVerySmallScreen) {
+    cardHeight = Math.max(180, Math.floor((availableHeight - 200) / 3));
+  } else if (isSmallScreen) {
+    cardHeight = 200;
+  }
+  
+  // Изображения в зависимости от пола
+  const goalImages = {
+    lose: isMale 
+      ? require('../../assets/gym_men/abs.png')
+      : require('../../assets/gym_women/legs-bg.jpg'),
+    gain: isMale
+      ? require('../../assets/gym_men/breasts.png')
+      : require('../../assets/gym_women/shoulder-bg.jpg'),
+    maintain: isMale
+      ? require('../../assets/gym_men/hands.png')
+      : require('../../assets/gym_women/popa-bg.png'),
+  };
 
   const goals = [
     {
@@ -19,6 +52,7 @@ const GoalScreen = ({ navigation }) => {
       description: t('goal.loseDesc'),
       emoji: '🔥',
       gradient: ['#f43f5e', '#dc2626'],
+      image: goalImages.lose,
       benefits: [
         t('goal.loseBenefit1'),
         t('goal.loseBenefit2'),
@@ -31,6 +65,7 @@ const GoalScreen = ({ navigation }) => {
       description: t('goal.gainDesc'),
       emoji: '💪',
       gradient: ['#3b82f6', '#1d4ed8'],
+      image: goalImages.gain,
       benefits: [
         t('goal.gainBenefit1'),
         t('goal.gainBenefit2'),
@@ -43,6 +78,7 @@ const GoalScreen = ({ navigation }) => {
       description: t('goal.maintainDesc'),
       emoji: '⚖️',
       gradient: ['#10b981', '#059669'],
+      image: goalImages.maintain,
       benefits: [
         t('goal.maintainBenefit1'),
         t('goal.maintainBenefit2'),
@@ -93,25 +129,20 @@ const GoalScreen = ({ navigation }) => {
         </View>
 
         <View style={styles.goalsContainer}>
-          {goals.map((goal) => (
+          {goals.map((goal, index) => (
             <GoalCard
               key={goal.value}
               title={goal.title}
               description={goal.description}
               emoji={goal.emoji}
               gradient={goal.gradient}
+              image={goal.image}
               benefits={goal.benefits}
               selected={selected === goal.value}
               onPress={() => handleSelect(goal.value)}
+              cardHeight={cardHeight}
             />
           ))}
-        </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.infoIcon}>💡</Text>
-          <Text style={styles.infoText}>
-            {t('goal.info')}
-          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -121,34 +152,38 @@ const GoalScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: '#FAFAFA',
   },
   content: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingBottom: 40,
   },
   headerContainer: {
-    marginTop: 32,
+    marginTop: 24,
     marginBottom: 32,
+    paddingHorizontal: 4,
   },
   title: {
-    fontSize: 34,
+    fontSize: 36,
     fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 8,
-    letterSpacing: -0.5,
+    color: '#111827',
+    marginBottom: 12,
+    letterSpacing: -1,
+    lineHeight: 42,
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '400',
-    color: COLORS.textLight,
-    lineHeight: 22,
+    color: '#6B7280',
+    lineHeight: 24,
+    letterSpacing: -0.2,
   },
   goalsContainer: {
-    marginBottom: 20,
+    marginBottom: 8,
+    gap: 16,
   },
   infoContainer: {
     flexDirection: 'row',

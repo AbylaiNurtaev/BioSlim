@@ -9,6 +9,7 @@ import { MealType, NutritionEntry } from '../services/api';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { useLanguage } from '../context/LanguageContext';
+import { translateText } from '../utils/translation';
 
 const getMealConfig = (t: (key: string) => string): Array<{
   type: MealType;
@@ -72,8 +73,9 @@ const NutritionScreen = ({ navigation, route }: any) => {
 
   const { getNutritionByDate, dailyNutrition, isLoadingDate } = useNutrition();
   const { userProfile } = useOnboarding();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const MEAL_CONFIG = getMealConfig(t);
+  const [translatedFoodNames, setTranslatedFoodNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (route?.params?.targetDate && route.params.targetDate !== selectedDate) {
@@ -292,6 +294,39 @@ const NutritionScreen = ({ navigation, route }: any) => {
     dinner: require('../../assets/icons/night.png'),
   };
 
+  // Переводим названия еды при изменении данных питания или языка
+  useEffect(() => {
+    const translateFoodNames = async () => {
+      if (language === 'en') return; // Не переводим, если язык английский
+      
+      const allEntries: NutritionEntry[] = [];
+      MEAL_CONFIG.forEach(config => {
+        const entries = nutritionForDate?.meals?.[config.type] || [];
+        allEntries.push(...entries);
+      });
+
+      const newTranslations: Record<string, string> = {};
+      
+      for (const item of allEntries) {
+        if (!item.mealName) continue;
+        const mealId = item._id || `${item.mealName}_${item.calories}`;
+        const foodNameKey = `${mealId}_${item.mealName}`;
+        
+        // Переводим только если еще не переведено
+        if (!translatedFoodNames[foodNameKey]) {
+          const translated = await translateText(item.mealName, language);
+          newTranslations[foodNameKey] = translated;
+        }
+      }
+      
+      if (Object.keys(newTranslations).length > 0) {
+        setTranslatedFoodNames(prev => ({ ...prev, ...newTranslations }));
+      }
+    };
+    
+    translateFoodNames();
+  }, [nutritionForDate, language, MEAL_CONFIG]);
+
   const renderMealCard = (config: (typeof MEAL_CONFIG)[number]) => {
     const entries: NutritionEntry[] = nutritionForDate?.meals?.[config.type] || [];
     const mealTotal = entries.reduce(
@@ -355,6 +390,8 @@ const NutritionScreen = ({ navigation, route }: any) => {
           entries.map((item, index) => {
             const mealId = item._id || `${config.type}-${index}`;
             const isExpanded = expandedMealIds.has(mealId);
+            const foodNameKey = `${mealId}_${item.mealName}`;
+            const displayedName = translatedFoodNames[foodNameKey] || item.mealName;
             
             return (
               <View key={mealId} style={styles.foodItem}>
@@ -376,7 +413,7 @@ const NutritionScreen = ({ navigation, route }: any) => {
                       numberOfLines={isExpanded ? undefined : 1} 
                       ellipsizeMode="tail"
                     >
-                      {item.mealName}
+                      {displayedName}
                     </Text>
                   </TouchableOpacity>
                   <Text style={styles.foodMacros}>

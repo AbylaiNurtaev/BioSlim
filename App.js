@@ -1,9 +1,11 @@
 import 'react-native-gesture-handler';
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { StatusBar, View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ClerkProvider, useAuth, useUser } from '@clerk/clerk-expo';
+import Constants from 'expo-constants';
 import { OnboardingProvider, useOnboarding } from './src/context/OnboardingContext';
 import { NutritionProvider } from './src/context/NutritionContext';
 import { LanguageProvider } from './src/context/LanguageContext';
@@ -15,11 +17,12 @@ import GenderScreen from './src/screens/GenderScreen';
 import WorkoutsScreen from './src/screens/WorkoutsScreen';
 import SourceScreen from './src/screens/SourceScreen';
 import HeightWeightScreen from './src/screens/HeightWeightScreen';
+import BMIScreen from './src/screens/BMIScreen';
 import GoalScreen from './src/screens/GoalScreen';
 import TargetWeightScreen from './src/screens/TargetWeightScreen';
 import SpeedScreen from './src/screens/SpeedScreen';
 import DietScreen from './src/screens/DietScreen';
-import ResultsScreen from './src/screens/ResultsScreen';
+import CaloriesModeScreen from './src/screens/CaloriesModeScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import SignUpScreen from './src/screens/SignUpScreen';
@@ -101,31 +104,50 @@ const OnboardingStack = () => (
     <Stack.Screen name="Workouts" component={WorkoutsScreen} />
     <Stack.Screen name="Source" component={SourceScreen} />
     <Stack.Screen name="HeightWeight" component={HeightWeightScreen} />
+    <Stack.Screen name="BMI" component={BMIScreen} />
     <Stack.Screen name="Goal" component={GoalScreen} />
     <Stack.Screen name="TargetWeight" component={TargetWeightScreen} />
     <Stack.Screen name="Speed" component={SpeedScreen} />
     <Stack.Screen name="Diet" component={DietScreen} />
-    <Stack.Screen name="Results" component={ResultsScreen} />
+    <Stack.Screen name="CaloriesMode" component={CaloriesModeScreen} />
   </Stack.Navigator>
 );
 
 function AppContent() {
-  const { authToken, loadAuthToken, loadCachedProfile } = useOnboarding();
+  const { isSignedIn, isLoaded } = useAuth();
+  const { user } = useUser();
+  const { loadCachedProfile, isNewUserInOnboarding, loadAuthToken, authToken } = useOnboarding();
   const [isInitializing, setIsInitializing] = useState(true);
+  const hasLoadedProfile = useRef(false); // Флаг для предотвращения повторных вызовов
 
   useEffect(() => {
     const initialize = async () => {
-      const token = await loadAuthToken();
-      if (token) {
-        await loadCachedProfile();
+      if (isLoaded) {
+        // Сначала загружаем сохраненный токен из AsyncStorage
+        const savedToken = await loadAuthToken();
+        
+        // Если есть сохраненный токен, но Clerk не авторизован - это нормально для обычной регистрации
+        // Если Clerk авторизован - загружаем профиль
+        if (isSignedIn && user && !hasLoadedProfile.current) {
+          // Пользователь авторизован через Clerk
+          // Загружаем профиль с бэкенда если нужно (только один раз)
+          hasLoadedProfile.current = true;
+          await loadCachedProfile();
+        } else if (savedToken && !hasLoadedProfile.current) {
+          // Есть сохраненный токен (обычная регистрация через телефон)
+          // Загружаем профиль из кэша
+          hasLoadedProfile.current = true;
+          await loadCachedProfile();
+        }
+        setIsInitializing(false);
       }
-      setIsInitializing(false);
     };
 
     initialize();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, isSignedIn, user]); // loadCachedProfile и loadAuthToken обернуты в useCallback
 
-  if (isInitializing) {
+  if (!isLoaded || isInitializing) {
     return (
       <View style={styles.splashContainer}>
         <StatusBar barStyle="dark-content" />
@@ -135,27 +157,41 @@ function AppContent() {
     );
   }
 
+  // Проверяем наличие токена (либо от Clerk, либо сохраненный)
+  const hasAuth = isSignedIn || authToken;
+
   return (
     <>
       <StatusBar barStyle="dark-content" />
       <NavigationContainer>
-        {authToken ? <AuthenticatedStack /> : <OnboardingStack />}
+        {/* Если есть авторизация и не новый пользователь в опросе, показываем AuthenticatedStack */}
+        {hasAuth && !isNewUserInOnboarding ? <AuthenticatedStack /> : <OnboardingStack />}
       </NavigationContainer>
     </>
   );
 }
 
 export default function App() {
+  const clerkPublishableKey = Constants.expoConfig?.extra?.clerkPublishableKey || 
+    process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || 
+    'pk_test_bGlrZWQtYnVycm8tMC5jbGVyay5hY2NvdW50cy5kZXYk';
+
+  if (!clerkPublishableKey) {
+    console.error('❌ Clerk Publishable Key не найден!');
+  }
+
   return (
-    <SafeAreaProvider>
-      <LanguageProvider>
-        <OnboardingProvider>
-          <NutritionProvider>
-            <AppContent />
-          </NutritionProvider>
-        </OnboardingProvider>
-      </LanguageProvider>
-    </SafeAreaProvider>
+    <ClerkProvider publishableKey={clerkPublishableKey}>
+      <SafeAreaProvider>
+        <LanguageProvider>
+          <OnboardingProvider>
+            <NutritionProvider>
+              <AppContent />
+            </NutritionProvider>
+          </OnboardingProvider>
+        </LanguageProvider>
+      </SafeAreaProvider>
+    </ClerkProvider>
   );
 }
 

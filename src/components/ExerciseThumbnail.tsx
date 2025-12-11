@@ -8,6 +8,8 @@ import { SkeletonLoader } from './SkeletonLoader';
 interface ExerciseThumbnailProps {
   exerciseId: string;
   size?: number;
+  width?: number;
+  height?: number;
   fallbackNumber?: number;
   video?: string; // URL видео упражнения
   borderRadius?: number;
@@ -16,10 +18,14 @@ interface ExerciseThumbnailProps {
 const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
   exerciseId,
   size = 60,
+  width,
+  height,
   fallbackNumber,
   video,
   borderRadius = 10,
 }) => {
+  const finalWidth = width ?? size;
+  const finalHeight = height ?? size;
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [hasError, setHasError] = useState(false);
 
@@ -35,8 +41,8 @@ const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
       return null;
     }
     return (
-      <View style={[styles.fallbackContainer, { width: size, height: size, borderRadius }]}>
-        <Text style={[styles.fallbackText, { fontSize: size * 0.44 }]}>{fallbackNumber}</Text>
+      <View style={[styles.fallbackContainer, { width: finalWidth, height: finalHeight, borderRadius }]}>
+        <Text style={[styles.fallbackText, { fontSize: Math.min(finalWidth, finalHeight) * 0.44 }]}>{fallbackNumber}</Text>
       </View>
     );
   };
@@ -46,10 +52,10 @@ const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
   }
 
     return (
-    <View style={[styles.container, { width: size, height: size, borderRadius }]}>
+    <View style={[styles.container, { width: finalWidth, height: finalHeight, borderRadius }]}>
       {!isVideoReady && (
       <View style={styles.loader}>
-        <SkeletonLoader width={size} height={size} borderRadius={borderRadius} />
+        <SkeletonLoader width={finalWidth} height={finalHeight} borderRadius={borderRadius} />
       </View>
       )}
       <Video

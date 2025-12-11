@@ -59,7 +59,7 @@ const getMealTypeLabels = (t: (key: string) => string): Record<MealType, string>
 
 const RecipesFromImageScreen: React.FC<RecipesFromImageScreenProps> = ({ navigation, route }) => {
   const { authToken, userProfile } = useOnboarding();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const goalOptions = getGoalOptions(t);
   const dietOptions = getDietOptions(t);
   const mealTypeLabels = getMealTypeLabels(t);
@@ -208,6 +208,7 @@ const RecipesFromImageScreen: React.FC<RecipesFromImageScreenProps> = ({ navigat
           dietType,
           mealType,
           text: textInput || undefined,
+          language: language as 'ru' | 'kz' | 'en',
         }
       );
 

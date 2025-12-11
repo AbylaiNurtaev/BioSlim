@@ -11,12 +11,16 @@ import {
   Modal,
   TextInput,
   Animated,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Copy, Share2 } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '@clerk/clerk-expo';
 import { apiService, FriendData, ReferralLinkResponse, WorkoutProgress } from '../services/api';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 
@@ -30,6 +34,7 @@ const ProfileScreen = ({ navigation }: any) => {
     updateUserProfile,
   } = useOnboarding();
   const { t, language, setLanguage } = useLanguage();
+  const { signOut } = useAuth();
   const [showLanguageModal, setShowLanguageModal] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'profile' | 'friends'>('profile');
@@ -51,6 +56,8 @@ const ProfileScreen = ({ navigation }: any) => {
   const [inviteStatus, setInviteStatus] = useState<string | null>(null);
   const [workoutProgress, setWorkoutProgress] = useState<WorkoutProgress | null>(null);
   const [isProgressLoading, setIsProgressLoading] = useState(false);
+  const [showCopyNotification, setShowCopyNotification] = useState(false);
+  const copyNotificationAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (!userProfile && authToken) {
@@ -151,7 +158,7 @@ const ProfileScreen = ({ navigation }: any) => {
     dietType: userProfile?.dietType || 'смешанное',
   };
 
-  const referralLink = referralInfo?.link || referralInfo?.url || 'https://calify.app';
+  const referralLink = referralInfo?.link || referralInfo?.url || 'https://bioslim.app';
   // Извлекаем код из ссылки, если он не пришел отдельно
   const referralCode = referralInfo?.code || (referralLink.includes('/invite/') 
     ? referralLink.split('/invite/')[1]?.split('?')[0] || ''
@@ -168,8 +175,9 @@ const ProfileScreen = ({ navigation }: any) => {
 
   const handleShareLink = async () => {
     try {
+      const shareText = `${t('profile.shareMessage')}\n\n${referralLink}`;
       await Share.share({
-        message: `${t('profile.shareMessage')}\n${referralLink}`,
+        message: shareText,
       });
     } catch (error) {
       console.log(error);
@@ -345,9 +353,38 @@ const ProfileScreen = ({ navigation }: any) => {
     }
   };
 
-  const handleCopyReferral = () => {
+  const handleCopyReferral = async () => {
     if (!referralCode) return;
-    Alert.alert(t('profile.codeCopied'), `${t('profile.codeCopiedText')}: ${referralCode}`);
+    
+    try {
+      // Копируем в буфер обмена
+      await Clipboard.setStringAsync(referralCode);
+      
+      // Показываем уведомление
+      setShowCopyNotification(true);
+      copyNotificationAnim.setValue(0);
+      
+      Animated.sequence([
+        Animated.spring(copyNotificationAnim, {
+          toValue: 1,
+          tension: 50,
+          friction: 7,
+          useNativeDriver: true,
+        }),
+        Animated.delay(2000),
+        Animated.timing(copyNotificationAnim, {
+          toValue: 0,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setShowCopyNotification(false);
+      });
+    } catch (error) {
+      console.error('Failed to copy:', error);
+      // Fallback на Alert если Clipboard не доступен
+      Alert.alert(t('profile.codeCopied'), `${t('profile.codeCopiedText')}: ${referralCode}`);
+    }
   };
 
   const handleEditProfile = () => {
@@ -355,11 +392,13 @@ const ProfileScreen = ({ navigation }: any) => {
   };
 
   const handleViewStats = () => {
-    navigation.navigate('Results');
+    // Экран Results удален, функция оставлена для совместимости
+    // TODO: Реализовать навигацию на экран статистики если будет создан
   };
 
   const handleOpenHistory = () => {
-    navigation.navigate('Results');
+    // Экран Results удален, функция оставлена для совместимости
+    // TODO: Реализовать навигацию на экран истории если будет создан
   };
 
   const handleOpenBodyTransform = () => {
@@ -423,7 +462,7 @@ const ProfileScreen = ({ navigation }: any) => {
           <Text style={styles.modalEmoji}>⚖️</Text>
           <Text style={styles.modalTitle}>{t('profile.weightModalTitle')}</Text>
           <Text style={styles.modalSubtitle}>
-            {t('profile.weightModalSubtitle')}: {userData.weight} кг
+            {t('profile.weightModalSubtitle')}: {userData.weight} {t('profile.weightUnit')}
           </Text>
 
           <View style={styles.weightInputContainer}>
@@ -438,14 +477,14 @@ const ProfileScreen = ({ navigation }: any) => {
               autoFocus
               selectTextOnFocus
             />
-            <Text style={styles.weightUnit}>кг</Text>
+            <Text style={styles.weightUnit}>{t('profile.weightUnit')}</Text>
           </View>
 
           {newWeight && parseFloat(newWeight) !== Number(userData.weight) && (
             <View style={styles.weightDiffContainer}>
               <Text style={styles.weightDiffText}>
                 {parseFloat(newWeight) > Number(userData.weight) ? '📈 +' : '📉 '}
-                {Math.abs(parseFloat(newWeight) - Number(userData.weight)).toFixed(1)} кг
+                {Math.abs(parseFloat(newWeight) - Number(userData.weight)).toFixed(1)} {t('profile.weightUnit')}
               </Text>
             </View>
           )}
@@ -489,11 +528,17 @@ const ProfileScreen = ({ navigation }: any) => {
           text: t('profile.logoutButton'),
           style: 'destructive',
           onPress: async () => {
-            await logoutUser();
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Welcome' }],
-            });
+            try {
+              // Выход из Clerk
+              await signOut();
+              // Также очищаем локальные данные если нужно
+              await logoutUser();
+              // Навигация автоматически переключится на OnboardingStack
+              // когда isSignedIn станет false в AppContent
+            } catch (error) {
+              console.error('Error signing out:', error);
+              Alert.alert('Ошибка', 'Не удалось выйти из аккаунта');
+            }
           },
         },
       ]
@@ -753,30 +798,34 @@ const ProfileScreen = ({ navigation }: any) => {
           <Text style={styles.inviteTitle}>{t('profile.inviteFriends')}</Text>
           <Text style={styles.inviteSubtitle}>{t('profile.inviteFriendsSubtitle')}</Text>
         </View>
-        <TouchableOpacity
-          style={styles.inviteShareButton}
-          onPress={handleShareLink}
-          disabled={isLoadingReferral}
-        >
-          <Text style={styles.inviteShareButtonText}>↗</Text>
-        </TouchableOpacity>
-        </View>
+      </View>
 
       <View style={styles.referralCodeRow}>
         <View style={styles.referralCodeBox}>
           <Text style={styles.referralCodeLabel}>{t('profile.myCode')}</Text>
-          <Text style={styles.referralCodeValue}>
-            {isLoadingReferral ? '...' : referralCode || '—'}
-          </Text>
-      </View>
+          <View style={styles.referralCodeValueRow}>
+            <Text style={styles.referralCodeValue}>
+              {isLoadingReferral ? '...' : referralCode || '—'}
+            </Text>
+            <TouchableOpacity
+              style={styles.copyIconButton}
+              onPress={handleCopyReferral}
+              disabled={!referralCode || isLoadingReferral}
+              activeOpacity={0.7}
+            >
+              <Copy size={18} color={COLORS.primary} />
+            </TouchableOpacity>
+          </View>
+        </View>
         <TouchableOpacity
-          style={styles.copyButton}
-          onPress={handleCopyReferral}
-          disabled={!referralCode}
+          style={styles.shareButton}
+          onPress={handleShareLink}
+          disabled={isLoadingReferral}
+          activeOpacity={0.7}
         >
-          <Text style={styles.copyButtonText}>{t('profile.copy')}</Text>
+          <Share2 size={18} color={COLORS.primary} />
         </TouchableOpacity>
-    </View>
+      </View>
 
       <View style={styles.referralInputRow}>
         <TextInput
@@ -878,6 +927,11 @@ const ProfileScreen = ({ navigation }: any) => {
     );
   }
 
+  // Определяем цвет уведомления в зависимости от пола
+  const gender = userProfile?.gender || 'мужской';
+  const isMale = gender === 'мужской' || gender === 'male';
+  const notificationColor = isMale ? '#FF6B35' : '#EC4899';
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.shell}>
@@ -922,6 +976,36 @@ const ProfileScreen = ({ navigation }: any) => {
 
       {renderWeightModal()}
       
+      {/* Уведомление о копировании */}
+      {showCopyNotification && (
+        <Animated.View
+          style={[
+            styles.copyNotification,
+            {
+              opacity: copyNotificationAnim,
+              transform: [
+                {
+                  translateY: copyNotificationAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-50, 0],
+                  }),
+                },
+                {
+                  scale: copyNotificationAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.8, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <View style={[styles.copyNotificationContent, { backgroundColor: notificationColor }]}>
+            <Text style={styles.copyNotificationText}>{String(t('profile.copied') || 'Скопировано')}</Text>
+          </View>
+        </Animated.View>
+      )}
+      
       {/* Модальное окно выбора языка */}
       <Modal
         visible={showLanguageModal}
@@ -931,18 +1015,30 @@ const ProfileScreen = ({ navigation }: any) => {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>{t('language.select')}</Text>
+            <View style={styles.languageHeader}>
+              <View style={{ alignItems: 'center', gap: 6 }}>
+                <Text style={styles.modalTitle}>{t('language.select')}</Text>
+                <Text style={styles.modalSubtitleSmall}>{t('profile.languageSubtitle') || 'Выберите комфортный язык интерфейса'}</Text>
+              </View>
+            </View>
 
             <TouchableOpacity
-              style={[styles.languageOption, language === 'ru' && styles.languageOptionActive]}
+              style={[
+                styles.languageOption,
+                language === 'ru' && styles.languageOptionActive,
+              ]}
               onPress={async () => {
                 await setLanguage('ru');
                 setShowLanguageModal(false);
               }}
+              activeOpacity={0.9}
             >
               <View style={styles.languageOptionLeft}>
                 <Text style={styles.languageFlag}>🇷🇺</Text>
-                <Text style={[styles.languageOptionText, language === 'ru' && styles.languageOptionTextActive]}>
+                <Text style={[
+                  styles.languageOptionText,
+                  language === 'ru' && styles.languageOptionTextActive,
+                ]}>
                   {t('language.russian')}
                 </Text>
               </View>
@@ -950,15 +1046,22 @@ const ProfileScreen = ({ navigation }: any) => {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.languageOption, language === 'en' && styles.languageOptionActive]}
+              style={[
+                styles.languageOption,
+                language === 'en' && styles.languageOptionActive,
+              ]}
               onPress={async () => {
                 await setLanguage('en');
                 setShowLanguageModal(false);
               }}
+              activeOpacity={0.9}
             >
               <View style={styles.languageOptionLeft}>
                 <Text style={styles.languageFlag}>🇬🇧</Text>
-                <Text style={[styles.languageOptionText, language === 'en' && styles.languageOptionTextActive]}>
+                <Text style={[
+                  styles.languageOptionText,
+                  language === 'en' && styles.languageOptionTextActive,
+                ]}>
                   {t('language.english')}
                 </Text>
               </View>
@@ -966,25 +1069,32 @@ const ProfileScreen = ({ navigation }: any) => {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.languageOption, language === 'kz' && styles.languageOptionActive]}
+              style={[
+                styles.languageOption,
+                language === 'kz' && styles.languageOptionActive,
+              ]}
               onPress={async () => {
                 await setLanguage('kz');
                 setShowLanguageModal(false);
               }}
+              activeOpacity={0.9}
             >
               <View style={styles.languageOptionLeft}>
                 <Text style={styles.languageFlag}>🇰🇿</Text>
-                <Text style={[styles.languageOptionText, language === 'kz' && styles.languageOptionTextActive]}>
+                <Text style={[
+                  styles.languageOptionText,
+                  language === 'kz' && styles.languageOptionTextActive,
+                ]}>
                   {t('language.kazakh')}
                 </Text>
               </View>
-              {language === 'kz' && <Text style={styles.languageOptionTextActive}>{/* keep active style */}</Text>}
               {language === 'kz' && <Text style={styles.checkmark}>✓</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.modalCloseButton}
               onPress={() => setShowLanguageModal(false)}
+              activeOpacity={0.9}
             >
               <Text style={styles.modalCloseButtonText}>{t('profile.cancel')}</Text>
             </TouchableOpacity>
@@ -1657,20 +1767,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: 'rgba(65,77,84,0.65)',
   },
-  inviteShareButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(65,77,84,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  inviteShareButtonText: {
-    fontSize: 16,
-    color: COLORS.primary,
-  },
   referralCodeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1690,23 +1786,30 @@ const styles = StyleSheet.create({
     color: 'rgba(65,77,84,0.6)',
     marginBottom: 4,
   },
+  referralCodeValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   referralCodeValue: {
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.primary,
+    flex: 1,
   },
-  copyButton: {
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+  copyIconButton: {
+    padding: 4,
+    marginLeft: 8,
+  },
+  shareButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'rgba(65,77,84,0.15)',
     backgroundColor: '#FFFFFF',
-  },
-  copyButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.primary,
   },
   referralInputRow: {
     flexDirection: 'row',
@@ -1801,15 +1904,17 @@ const styles = StyleSheet.create({
   modalContent: {
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
-    padding: 28,
-    width: '100%',
-    maxWidth: 340,
+    padding: 22,
+    width: '94%',
+    maxWidth: 380,
     alignItems: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
     elevation: 10,
+    borderWidth: 1,
+    borderColor: '#EEF1F5',
   },
   modalEmoji: {
     fontSize: 56,
@@ -1819,12 +1924,16 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '800',
     color: COLORS.text,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   modalSubtitle: {
     fontSize: 15,
     color: COLORS.textLight,
     marginBottom: 24,
+  },
+  modalSubtitleSmall: {
+    fontSize: 13.5,
+    color: COLORS.textLight,
   },
   weightInputContainer: {
     flexDirection: 'row',
@@ -1894,29 +2003,56 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
+  languageHeader: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 20,
+  },
+  languageIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: '#F5F6F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#EEF1F5',
+  },
+  languageIconText: {
+    fontSize: 26,
+  },
   languageOption: {
+    width: '100%',
+    marginBottom: 12,
+    borderRadius: 18,
+    overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 14,
     paddingHorizontal: 16,
-    borderRadius: 16,
-    marginBottom: 12,
-    backgroundColor: '#F9FAFB',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(17, 24, 39, 0.06)',
+    borderColor: '#EEF1F5',
+    backgroundColor: '#F9FAFB',
   },
   languageOptionActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
+    borderColor: '#F3CAB7',
+    backgroundColor: '#FFF2EA',
+    shadowColor: '#EB6C3E',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
   },
   languageOptionLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   languageFlag: {
-    fontSize: 20,
+    fontSize: 22,
   },
   languageOptionText: {
     fontSize: 16,
@@ -1925,19 +2061,45 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   languageOptionTextActive: {
-    color: '#FFFFFF',
+    color: COLORS.primary,
   },
   modalCloseButton: {
-    marginTop: 16,
+    marginTop: 10,
     paddingVertical: 14,
     alignItems: 'center',
-    borderRadius: 999,
-    backgroundColor: '#F3F4F6',
+    borderRadius: 14,
+    backgroundColor: '#F5F6F9',
+    width: '100%',
   },
   modalCloseButtonText: {
     fontSize: 15,
     fontWeight: '600',
     color: COLORS.textLight,
+  },
+  copyNotification: {
+    position: 'absolute',
+    top: 100,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 9999,
+    pointerEvents: 'none',
+  },
+  copyNotificationContent: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  copyNotificationText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: 0.3,
   },
 });
 

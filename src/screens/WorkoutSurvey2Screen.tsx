@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -17,6 +18,7 @@ type WorkoutLocation = 'home' | 'gym' | 'outdoor' | null;
 const WorkoutSurvey2Screen = ({ navigation, route }: WorkoutSurvey2ScreenProps) => {
   const [selectedLocation, setSelectedLocation] = useState<WorkoutLocation>(null);
   const { userProfile, userData } = useOnboarding();
+  const { t } = useLanguage();
   const buttonAnimation = useRef(new Animated.Value(0)).current;
   
   // Определяем пол пользователя
@@ -34,24 +36,24 @@ const WorkoutSurvey2Screen = ({ navigation, route }: WorkoutSurvey2ScreenProps) 
   const locations = [
     {
       value: 'home' as WorkoutLocation,
-      title: 'Дома',
-      description: 'Тренировки в домашних условиях',
+      title: t('workoutSurvey.location.options.home.title', 'Дома'),
+      description: t('workoutSurvey.location.options.home.subtitle', 'Тренировки в домашних условиях'),
       image: isMale 
         ? require('../../assets/backgrounds/men_home.jpg')
         : require('../../assets/backgrounds/woman_home.png'),
     },
     {
       value: 'gym' as WorkoutLocation,
-      title: 'В тренажерном зале',
-      description: 'Полный доступ к оборудованию',
+      title: t('workoutSurvey.location.options.gym.title', 'В тренажерном зале'),
+      description: t('workoutSurvey.location.options.gym.subtitle', 'Полный доступ к оборудованию'),
       image: isMale
         ? require('../../assets/backgrounds/man_gym.png')
         : require('../../assets/backgrounds/woman_gym.png'),
     },
     {
       value: 'outdoor' as WorkoutLocation,
-      title: 'На улице',
-      description: 'Тренировки на свежем воздухе',
+      title: t('workoutSurvey.location.options.outdoor.title', 'На улице'),
+      description: t('workoutSurvey.location.options.outdoor.subtitle', 'Тренировки на свежем воздухе'),
       image: isMale
         ? require('../../assets/backgrounds/men_street.jpg')
         : require('../../assets/backgrounds/woman_street.jpg'),
@@ -83,9 +85,9 @@ const WorkoutSurvey2Screen = ({ navigation, route }: WorkoutSurvey2ScreenProps) 
             <Text style={styles.backButtonText}>‹</Text>
           </TouchableOpacity>
           <View style={styles.titleContainer}>
-            <Text style={styles.title}>Где вы тренируетесь?</Text>
+            <Text style={styles.title}>{t('workoutSurvey.location.title', 'Где вы тренируетесь?')}</Text>
             <Text style={styles.subtitle}>
-              Выберите место для тренировок
+              {t('workoutSurvey.location.subtitle', 'Выберите место для тренировок')}
             </Text>
           </View>
         </View>
@@ -171,7 +173,7 @@ const WorkoutSurvey2Screen = ({ navigation, route }: WorkoutSurvey2ScreenProps) 
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
             >
-              <Text style={styles.continueButtonText}>Продолжить</Text>
+              <Text style={styles.continueButtonText}>{t('workoutSurvey.common.continue', 'Продолжить')}</Text>
             </LinearGradient>
           </Animated.View>
         </TouchableOpacity>

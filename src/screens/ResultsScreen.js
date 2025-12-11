@@ -7,7 +7,7 @@ import { COLORS } from '../constants/colors';
 import { apiService } from '../services/api';
 
 const ResultsScreen = ({ navigation }) => {
-  const { userData, authToken } = useOnboarding();
+  const { userData, authToken, googleAuthData, registerWithGoogle } = useOnboarding();
   const { t } = useLanguage();
   const [isLoading, setIsLoading] = useState(false);
 
@@ -34,63 +34,89 @@ const ResultsScreen = ({ navigation }) => {
     return Math.round(targetCalories);
   };
 
-  const handleContinue = () => {
-    // Проверяем, авторизован ли пользователь
-    if (authToken) {
-      // Пользователь уже зарегистрирован, обновляем профиль с данными опроса
-      setIsLoading(true);
-      
-      // Подготавливаем данные профиля для обновления
-      const profileData = {
-        name: userData.name,
-        gender: userData.gender,
-        activityLevel: userData.activityLevel,
-        referralSource: userData.referralSource,
-        height: userData.height,
-        weight: userData.weight,
-        goal: userData.goal,
-        targetWeight: userData.targetWeight,
-        speed: userData.speed,
-        dietType: userData.dietType,
-        weightFluctuation: userData.weightFluctuation,
-      };
+  const handleContinue = async () => {
+    setIsLoading(true);
 
-      // Удаляем пустые поля
-      Object.keys(profileData).forEach(key => {
-        if (!profileData[key]) {
-          delete profileData[key];
-        }
-      });
-
-      apiService.updateProfile(authToken, profileData)
-        .then(response => {
-          setIsLoading(false);
-          if (response.success) {
-            // Переход на главный экран приложения
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Main' }],
-            });
-          } else {
-            // Переход на главный экран даже если обновление профиля не удалось
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Main' }],
-            });
-          }
-        })
-        .catch(error => {
-          setIsLoading(false);
-          // Переход на главный экран даже при ошибке
+    try {
+      // Проверяем, есть ли данные Google для регистрации
+      if (googleAuthData) {
+        // Регистрация через Google после опроса
+        console.log('📝 Registering with Google after onboarding...');
+        const result = await registerWithGoogle();
+        
+        setIsLoading(false);
+        
+        if (result.success) {
+          // Переход на главный экран приложения
           navigation.reset({
             index: 0,
             routes: [{ name: 'Main' }],
           });
+        } else {
+          Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Google');
+        }
+        return;
+      }
+
+      // Проверяем, авторизован ли пользователь
+      if (authToken) {
+        // Пользователь уже зарегистрирован, обновляем профиль с данными опроса
+        const profileData = {
+          name: userData.name,
+          gender: userData.gender,
+          activityLevel: userData.activityLevel,
+          referralSource: userData.referralSource,
+          height: userData.height,
+          weight: userData.weight,
+          goal: userData.goal,
+          targetWeight: userData.targetWeight,
+          speed: userData.speed,
+          dietType: userData.dietType,
+          weightFluctuation: userData.weightFluctuation,
+        };
+
+        // Удаляем пустые поля
+        Object.keys(profileData).forEach(key => {
+          if (!profileData[key]) {
+            delete profileData[key];
+          }
         });
-    } else {
-      // Пользователь не авторизован - данные опроса сохранены в контексте
-      // Переходим к регистрации, где они автоматически будут отправлены
-      navigation.navigate('SignUp');
+
+        apiService.updateProfile(authToken, profileData)
+          .then(response => {
+            setIsLoading(false);
+            if (response.success) {
+              // Переход на главный экран приложения
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Main' }],
+              });
+            } else {
+              // Переход на главный экран даже если обновление профиля не удалось
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Main' }],
+              });
+            }
+          })
+          .catch(error => {
+            setIsLoading(false);
+            // Переход на главный экран даже при ошибке
+            navigation.reset({
+              index: 0,
+              routes: [{ name: 'Main' }],
+            });
+          });
+      } else {
+        // Пользователь не авторизован - данные опроса сохранены в контексте
+        // Переходим к регистрации, где они автоматически будут отправлены
+        setIsLoading(false);
+        navigation.navigate('SignUp');
+      }
+    } catch (error) {
+      setIsLoading(false);
+      console.error('Error in handleContinue:', error);
+      Alert.alert('Ошибка', 'Произошла ошибка при обработке данных');
     }
   };
 
@@ -106,21 +132,21 @@ const ResultsScreen = ({ navigation }) => {
         <View style={styles.resultCard}>
           <View style={styles.resultRow}>
             <Text style={styles.resultLabel}>{t('results.currentWeight')}</Text>
-            <Text style={styles.resultValue}>{userData.weight} кг</Text>
+            <Text style={styles.resultValue}>{userData.weight} {t('results.weightUnit')}</Text>
           </View>
           
           <View style={styles.divider} />
           
           <View style={styles.resultRow}>
             <Text style={styles.resultLabel}>{t('results.targetWeight')}</Text>
-            <Text style={styles.resultValue}>{userData.targetWeight || userData.weight} кг</Text>
+            <Text style={styles.resultValue}>{userData.targetWeight || userData.weight} {t('results.weightUnit')}</Text>
           </View>
           
           <View style={styles.divider} />
           
           <View style={styles.resultRow}>
             <Text style={styles.resultLabel}>{t('results.dailyCalories')}</Text>
-            <Text style={styles.resultValue}>{calculateCalories()} ккал</Text>
+            <Text style={styles.resultValue}>{calculateCalories()} {t('results.kcalUnit')}</Text>
           </View>
           
           <View style={styles.divider} />

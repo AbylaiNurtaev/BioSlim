@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AuthInput from '../components/AuthInput';
 import BackButton from '../components/BackButton';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -198,6 +199,22 @@ const LoginScreen = ({ navigation }: any) => {
               </LinearGradient>
             </TouchableOpacity>
 
+            <View style={styles.dividerContainer}>
+              <View style={styles.divider} />
+              <Text style={styles.dividerText}>{t('login.or') || 'или'}</Text>
+              <View style={styles.divider} />
+            </View>
+
+            <GoogleSignInButton
+              title={t('login.googleSignIn') as string || 'Войти через Google'}
+              onSuccess={() => {
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'Main' }],
+                });
+              }}
+            />
+
             <View style={styles.signupContainer}>
               <Text style={styles.signupText}>{t('login.noAccount')}</Text>
               <TouchableOpacity onPress={() => navigation.navigate('Name')}>
@@ -297,6 +314,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
+  },
+  dividerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 24,
+  },
+  divider: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#E5E7EB',
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    fontSize: 14,
+    color: COLORS.textLight,
+    fontWeight: '600',
   },
   signupContainer: {
     flexDirection: 'row',

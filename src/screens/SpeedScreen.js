@@ -8,7 +8,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const SpeedScreen = ({ navigation }) => {
-  const { userData, updateUserData } = useOnboarding();
+  const { userData, updateUserData, googleAuthData } = useOnboarding();
   const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.speed);
 
@@ -48,6 +48,7 @@ const SpeedScreen = ({ navigation }) => {
     setSelected(value);
     updateUserData('speed', value);
     setTimeout(() => {
+      // Переходим на Diet (следующий экран опроса), а не на SignUp
       navigation.navigate('Diet');
     }, 400);
   };
@@ -87,11 +88,7 @@ const SpeedScreen = ({ navigation }) => {
         totalSteps={10}
       />
       
-      <ScrollView 
-        style={styles.content} 
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
+      <View style={styles.content}>
         <View style={styles.headerContainer}>
           <Text style={styles.emoji}>{goalInfo.icon}</Text>
           <Text style={styles.title}>{goalInfo.title}</Text>
@@ -104,22 +101,7 @@ const SpeedScreen = ({ navigation }) => {
           onSelect={handleSelect}
           goalType={goalType}
         />
-
-        <View style={styles.recommendationBox}>
-          <View style={styles.recommendationHeader}>
-            <Text style={styles.recommendationIcon}>👨‍⚕️</Text>
-            <Text style={styles.recommendationTitle}>{t('speed.recommendation')}</Text>
-          </View>
-          <Text style={styles.recommendationText}>{goalInfo.tip}</Text>
-        </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.infoIcon}>💡</Text>
-          <Text style={styles.infoText}>
-            {t('speed.info')}
-          </Text>
-        </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 };
@@ -131,19 +113,17 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-  },
-  scrollContent: {
     paddingHorizontal: 24,
-    paddingBottom: 40,
+    paddingBottom: 20,
   },
   headerContainer: {
-    marginTop: 32,
-    marginBottom: 32,
+    marginTop: 24,
+    marginBottom: 24,
     alignItems: 'center',
   },
   emoji: {
-    fontSize: 56,
-    marginBottom: 16,
+    fontSize: 48,
+    marginBottom: 12,
   },
   title: {
     fontSize: 34,

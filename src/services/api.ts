@@ -1,4 +1,22 @@
 import { API_URL, API_ENDPOINTS } from '../config/api';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  authRateLimiter,
+  apiRateLimiter,
+  criticalRateLimiter,
+  generateNonce,
+  signRequest,
+  sanitizeString,
+  validateEmail,
+  sanitizeNumber,
+  validateDate,
+  detectSuspiciousActivity,
+  safeLog,
+  getDeviceId,
+  isProduction,
+  validateTokenFormat,
+  sanitizeForLogging,
+} from '../utils/security';
 
 interface ApiResponse<T = any> {
   success: boolean;
@@ -6,6 +24,25 @@ interface ApiResponse<T = any> {
   error?: string;
   message?: string;
 }
+
+type CacheStrategy = 'cache-first' | 'network-first' | 'stale-while-revalidate';
+
+interface CacheOptions {
+  key?: string;
+  ttlMs?: number;
+  persist?: boolean;
+  strategy?: CacheStrategy;
+}
+
+interface CacheEntry<T = any> {
+  data: T;
+  etag?: string;
+  lastModified?: string;
+  timestamp: number;
+}
+
+const CACHE_PREFIX = 'api_cache_';
+const DEFAULT_CACHE_TTL = 2 * 60 * 1000; // 2 минуты
 
 interface RegisterData {
   phone: string;
@@ -116,36 +153,239 @@ export interface DeviceAuthorizationRequest {
 
 class ApiService {
   private baseUrl: string;
+  private requestTimeout: number = 30000; // 30 секунд
+  private maxRetries: number = 3;
+  private retryDelay: number = 1000; // 1 секунда
+  private cacheMemory: Map<string, CacheEntry> = new Map();
+
+  private buildCacheKey(
+    endpoint: string,
+    method: string,
+    cacheOptions?: CacheOptions,
+    bodyString?: string
+  ): string {
+    // Для GET достаточно endpoint; для других методов учитываем body
+    if (cacheOptions?.key) {
+      return `${CACHE_PREFIX}${cacheOptions.key}`;
+    }
+    const baseKey = `${method}:${endpoint}`;
+    if (method === 'GET') return `${CACHE_PREFIX}${baseKey}`;
+    const bodyPart = bodyString ? `:${bodyString}` : '';
+    return `${CACHE_PREFIX}${baseKey}${bodyPart}`;
+  }
+
+  private isCacheFresh(entry: CacheEntry, ttlMs?: number): boolean {
+    const ttl = ttlMs ?? DEFAULT_CACHE_TTL;
+    return Date.now() - entry.timestamp < ttl;
+  }
+
+  private async getCacheEntry<T>(key: string, persist?: boolean): Promise<CacheEntry<T> | null> {
+    // Память
+    if (this.cacheMemory.has(key)) {
+      return this.cacheMemory.get(key) as CacheEntry<T>;
+    }
+
+    if (!persist) return null;
+
+    try {
+      const raw = await AsyncStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as CacheEntry<T>;
+      this.cacheMemory.set(key, parsed);
+      return parsed;
+    } catch (error) {
+      safeLog('warn', 'Failed to read cache from storage', { key, error: (error as Error).message });
+      return null;
+    }
+  }
+
+  private async saveCacheEntry<T>(key: string, entry: CacheEntry<T>, persist?: boolean): Promise<void> {
+    this.cacheMemory.set(key, entry);
+    if (!persist) return;
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(entry));
+    } catch (error) {
+      safeLog('warn', 'Failed to persist cache', { key, error: (error as Error).message });
+    }
+  }
 
   constructor() {
     this.baseUrl = API_URL;
+    
+    // Очистка rate limiter каждые 5 минут
+    if (typeof setInterval !== 'undefined') {
+      setInterval(() => {
+        authRateLimiter.cleanup();
+        apiRateLimiter.cleanup();
+        criticalRateLimiter.cleanup();
+      }, 5 * 60 * 1000);
+    }
   }
 
   /**
-   * Общий метод для выполнения запросов
+   * Общий метод для выполнения запросов с защитой
    */
   private async request<T>(
     endpoint: string,
-    options: RequestInit = {}
+    options: RequestInit = {},
+    securityOptions?: {
+      requiresAuth?: boolean;
+      isCritical?: boolean;
+      skipRateLimit?: boolean;
+      skipValidation?: boolean;
+      cache?: CacheOptions;
+    }
   ): Promise<ApiResponse<T>> {
+    const method = options.method || 'GET';
+    const bodyString = options.body ? String(options.body) : '';
+    const bodySize = new Blob([bodyString]).size;
+
     try {
+      // 0. Подготовка опций кэша (только для GET)
+      const cacheOptions = method === 'GET' ? securityOptions?.cache : undefined;
+      const cacheStrategy: CacheStrategy = cacheOptions?.strategy || 'cache-first';
+      const cacheTtl = cacheOptions?.ttlMs ?? DEFAULT_CACHE_TTL;
+      const cacheKey = cacheOptions
+        ? this.buildCacheKey(endpoint, method, cacheOptions, bodyString)
+        : undefined;
+      let cachedEntry: CacheEntry<T> | null = null;
+
+      if (cacheOptions && cacheKey) {
+        cachedEntry = await this.getCacheEntry<T>(cacheKey, cacheOptions.persist);
+        const isFresh = cachedEntry ? this.isCacheFresh(cachedEntry, cacheTtl) : false;
+
+        // Если стратегия cache-first и данные свежие — возвращаем сразу
+        if (cachedEntry && isFresh && cacheStrategy !== 'network-first') {
+          return {
+            success: true,
+            data: cachedEntry.data,
+            message: 'from-cache',
+          };
+        }
+      }
+
+      // 1. Проверка на подозрительную активность
+      if (detectSuspiciousActivity(endpoint, method, bodySize)) {
+        safeLog('warn', 'Suspicious activity detected', { endpoint, method });
+        return {
+          success: false,
+          error: 'Обнаружена подозрительная активность. Запрос отклонен.',
+        };
+      }
+
+      // 2. Rate limiting
+      if (!securityOptions?.skipRateLimit) {
+        const deviceId = await getDeviceId();
+        const rateLimiter = securityOptions?.isCritical
+          ? criticalRateLimiter
+          : securityOptions?.requiresAuth
+          ? authRateLimiter
+          : apiRateLimiter;
+
+        if (!rateLimiter.isAllowed(deviceId)) {
+          const timeUntilReset = rateLimiter.getTimeUntilReset(deviceId);
+          safeLog('warn', 'Rate limit exceeded', { endpoint, deviceId, timeUntilReset });
+          return {
+            success: false,
+            error: `Слишком много запросов. Попробуйте через ${Math.ceil(timeUntilReset / 1000)} секунд.`,
+          };
+        }
+      }
+
+      // 3. Валидация URL
       const url = `${this.baseUrl}${endpoint}`;
-      
-      console.log('API Request:', {
-        url,
-        method: options.method || 'GET',
-        hasBody: !!options.body
-      });
-      
-      const response = await fetch(url, {
-        ...options,
-        headers: {
+      if (!url.startsWith('https://') && isProduction()) {
+        safeLog('error', 'Non-HTTPS request in production', { url });
+        return {
+          success: false,
+          error: 'Безопасное соединение требуется в production',
+        };
+      }
+
+      // 4. Подготовка заголовков с безопасностью
+      const timestamp = Date.now();
+      const nonce = await generateNonce();
+      const headers: HeadersInit = {
           'Content-Type': 'application/json',
+        'X-Request-ID': nonce,
+        'X-Timestamp': timestamp.toString(),
           ...options.headers,
-        },
+      };
+
+      // Conditional headers для кэшируемых GET
+      if (cacheOptions && cachedEntry) {
+        if (cachedEntry.etag) {
+          headers['If-None-Match'] = cachedEntry.etag;
+        }
+        if (cachedEntry.lastModified) {
+          headers['If-Modified-Since'] = cachedEntry.lastModified;
+        }
+      }
+
+      // 5. Подпись запроса для критичных операций (опционально)
+      if (securityOptions?.isCritical && method !== 'GET') {
+        try {
+          const signature = await signRequest(method, endpoint, bodyString, timestamp, nonce);
+          headers['X-Signature'] = signature;
+        } catch (signError) {
+          safeLog('error', 'Failed to sign request', signError);
+        }
+      }
+
+      // 6. Выполнение запроса с timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), this.requestTimeout);
+
+      safeLog('info', 'API Request', sanitizeForLogging({
+        endpoint,
+        method,
+        hasBody: !!options.body,
+      }));
+
+      let response: Response;
+      let lastError: Error | null = null;
+
+      // Retry logic с exponential backoff
+      for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+        try {
+          response = await fetch(url, {
+            ...options,
+            headers,
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+          break;
+        } catch (error: any) {
+          lastError = error;
+          if (attempt < this.maxRetries && !error.name?.includes('Abort')) {
+            const delay = this.retryDelay * Math.pow(2, attempt);
+            safeLog('warn', `Request failed, retrying...`, { attempt: attempt + 1, delay });
+            await new Promise(resolve => setTimeout(resolve, delay));
+            continue;
+          }
+          clearTimeout(timeoutId);
+          throw error;
+        }
+      }
+
+      if (!response!) {
+        throw lastError || new Error('Request failed');
+      }
+
+      safeLog('info', 'API Response', {
+        endpoint,
+        status: response.status,
+        statusText: response.statusText,
       });
 
-      console.log('API Response status:', response.status);
+      // Если сервер вернул 304 и есть кэш — отдаем кэш
+      if (response.status === 304 && cacheOptions && cachedEntry) {
+        return {
+          success: true,
+          data: cachedEntry.data,
+          message: 'from-cache-304',
+        };
+      }
 
       let data;
       try {
@@ -153,7 +393,7 @@ class ApiService {
         
         // Проверяем, не HTML ли это (обычно начинается с <)
         if (responseText.trim().startsWith('<')) {
-          console.error('Server returned HTML instead of JSON. Response preview:', responseText.substring(0, 500));
+          safeLog('error', 'Server returned HTML instead of JSON', { endpoint, status: response.status });
           // Пытаемся извлечь полезную информацию из HTML
           const titleMatch = responseText.match(/<title[^>]*>([^<]+)<\/title>/i);
           const errorMatch = responseText.match(/<h1[^>]*>([^<]+)<\/h1>/i) || responseText.match(/<p[^>]*>([^<]+)<\/p>/i);
@@ -175,11 +415,9 @@ class ApiService {
         
         // Пытаемся распарсить как JSON
         data = JSON.parse(responseText);
-        console.log('API Response data:', data);
+        safeLog('info', 'API Response data', sanitizeForLogging(data));
       } catch (jsonError: any) {
-        console.error('Failed to parse JSON response:', jsonError);
-        // Если это была ошибка парсинга, но мы уже прочитали текст выше
-        // (это не должно произойти, но на всякий случай)
+        safeLog('error', 'Failed to parse JSON response', { endpoint, error: jsonError.message });
         return {
           success: false,
           error: `Ошибка обработки ответа сервера (HTTP ${response.status}). Сервер вернул некорректные данные.`,
@@ -190,9 +428,13 @@ class ApiService {
         const errorMessage = data.message || data.error || `HTTP ${response.status}`;
         // Не логируем 404 ошибки как критические (эндпоинт может не существовать)
         if (response.status === 404) {
-          console.log('API endpoint not found (404):', endpoint);
+          safeLog('info', 'API endpoint not found', { endpoint });
+        } else if (response.status === 401 || response.status === 403) {
+          safeLog('warn', 'Authentication/Authorization error', { endpoint, status: response.status });
+        } else if (response.status >= 500) {
+          safeLog('error', 'Server error', { endpoint, status: response.status, error: errorMessage });
         } else {
-        console.error('API Error response:', errorMessage);
+          safeLog('warn', 'API Error response', { endpoint, status: response.status, error: errorMessage });
         }
         return {
           success: false,
@@ -200,18 +442,38 @@ class ApiService {
         };
       }
 
+      // Кэшируем успешный ответ для GET
+      if (method === 'GET' && cacheOptions && cacheKey) {
+        const cacheEntry: CacheEntry = {
+          data,
+          etag: response.headers.get('etag') || cachedEntry?.etag,
+          lastModified: response.headers.get('last-modified') || cachedEntry?.lastModified,
+          timestamp: Date.now(),
+        };
+        await this.saveCacheEntry(cacheKey, cacheEntry, cacheOptions.persist);
+      }
+
       return {
         success: true,
         data,
       };
     } catch (error: any) {
-      console.error('API Exception:', error);
-      
-      // Проверяем конкретные типы ошибок
-      if (error.message?.includes('Network request failed')) {
+      // Обработка timeout
+      if (error.name === 'AbortError' || error.message?.includes('aborted')) {
+        safeLog('error', 'Request timeout', { endpoint, timeout: this.requestTimeout });
         return {
           success: false,
-          error: 'Не удалось подключиться к серверу. Проверьте, что бэкенд запущен на http://localhost:3000',
+          error: 'Превышено время ожидания ответа от сервера. Попробуйте позже.',
+        };
+      }
+
+      safeLog('error', 'API Exception', { endpoint, error: error.message });
+      
+      // Проверяем конкретные типы ошибок
+      if (error.message?.includes('Network request failed') || error.message?.includes('Failed to fetch')) {
+        return {
+          success: false,
+          error: 'Не удалось подключиться к серверу. Проверьте подключение к интернету.',
         };
       }
       
@@ -226,45 +488,133 @@ class ApiService {
    * Регистрация нового пользователя
    */
   async register(userData: RegisterData): Promise<ApiResponse<AuthResponse>> {
-    return this.request<AuthResponse>(API_ENDPOINTS.REGISTER, {
+    // Валидация и санитизация данных
+    const sanitizedData: RegisterData = {
+      phone: sanitizeString(userData.phone),
+      name: sanitizeString(userData.name),
+      gender: userData.gender ? sanitizeString(userData.gender) : undefined,
+      activityLevel: userData.activityLevel ? sanitizeString(userData.activityLevel) : undefined,
+      referralSource: userData.referralSource ? sanitizeString(userData.referralSource) : undefined,
+      height: userData.height ? String(sanitizeNumber(userData.height, 50, 250) || '') : undefined,
+      weight: userData.weight ? String(sanitizeNumber(userData.weight, 20, 300) || '') : undefined,
+      goal: userData.goal ? sanitizeString(userData.goal) : undefined,
+      targetWeight: userData.targetWeight ? String(sanitizeNumber(userData.targetWeight, 20, 300) || '') : undefined,
+      speed: userData.speed ? sanitizeString(userData.speed) : undefined,
+      dietType: userData.dietType ? sanitizeString(userData.dietType) : undefined,
+      weightFluctuation: userData.weightFluctuation ? sanitizeString(userData.weightFluctuation) : undefined,
+    };
+
+    // Базовая валидация обязательных полей
+    if (!sanitizedData.phone || !sanitizedData.name) {
+      return {
+        success: false,
+        error: 'Телефон и имя обязательны для регистрации',
+      };
+    }
+
+    return this.request<AuthResponse>(
+      API_ENDPOINTS.REGISTER,
+      {
       method: 'POST',
-      body: JSON.stringify(userData),
-    });
+        body: JSON.stringify(sanitizedData),
+      },
+      {
+        requiresAuth: false,
+        isCritical: true, // Регистрация - критичная операция
+      }
+    );
   }
 
   /**
    * Вход пользователя
    */
   async login(credentials: LoginData): Promise<ApiResponse<AuthResponse>> {
-    return this.request<AuthResponse>(API_ENDPOINTS.LOGIN, {
+    // Валидация и санитизация
+    const sanitizedPhone = sanitizeString(credentials.phone);
+    
+    if (!sanitizedPhone) {
+      return {
+        success: false,
+        error: 'Телефон обязателен для входа',
+      };
+    }
+
+    return this.request<AuthResponse>(
+      API_ENDPOINTS.LOGIN,
+      {
       method: 'POST',
-      body: JSON.stringify(credentials),
-    });
+        body: JSON.stringify({ phone: sanitizedPhone }),
+      },
+      {
+        requiresAuth: false,
+        isCritical: true, // Вход - критичная операция
+      }
+    );
   }
 
   /**
    * Получение профиля пользователя
    */
   async getProfile(token: string): Promise<ApiResponse> {
-    return this.request(API_ENDPOINTS.PROFILE, {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    return this.request(
+      API_ENDPOINTS.PROFILE,
+      {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-    });
+      },
+      {
+        requiresAuth: true,
+      }
+    );
   }
 
   /**
    * Обновление профиля пользователя
    */
   async updateProfile(token: string, profileData: Partial<RegisterData>): Promise<ApiResponse<{ message: string; user: any }>> {
-    return this.request<{ message: string; user: any }>(API_ENDPOINTS.UPDATE_PROFILE, {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация и санитизация данных профиля
+    const sanitizedData: Partial<RegisterData> = {};
+    if (profileData.name) sanitizedData.name = sanitizeString(profileData.name);
+    if (profileData.gender) sanitizedData.gender = sanitizeString(profileData.gender);
+    if (profileData.activityLevel) sanitizedData.activityLevel = sanitizeString(profileData.activityLevel);
+    if (profileData.referralSource) sanitizedData.referralSource = sanitizeString(profileData.referralSource);
+    if (profileData.height) sanitizedData.height = String(sanitizeNumber(profileData.height, 50, 250) || '');
+    if (profileData.weight) sanitizedData.weight = String(sanitizeNumber(profileData.weight, 20, 300) || '');
+    if (profileData.goal) sanitizedData.goal = sanitizeString(profileData.goal);
+    if (profileData.targetWeight) sanitizedData.targetWeight = String(sanitizeNumber(profileData.targetWeight, 20, 300) || '');
+    if (profileData.speed) sanitizedData.speed = sanitizeString(profileData.speed);
+    if (profileData.dietType) sanitizedData.dietType = sanitizeString(profileData.dietType);
+    if (profileData.weightFluctuation) sanitizedData.weightFluctuation = sanitizeString(profileData.weightFluctuation);
+
+    return this.request<{ message: string; user: any }>(
+      API_ENDPOINTS.UPDATE_PROFILE,
+      {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(profileData),
-    });
+        body: JSON.stringify(sanitizedData),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
   }
 
   /**
@@ -284,13 +634,143 @@ class ApiService {
   }
 
   /**
-   * Вход через Google (mobile)
+   * Завершение onboarding для пользователя, который уже получил токен при первом входе
    */
-  async googleSignIn(idToken: string): Promise<ApiResponse<AuthResponse>> {
-    return this.request<AuthResponse>(API_ENDPOINTS.GOOGLE_MOBILE, {
-      method: 'POST',
-      body: JSON.stringify({ idToken }),
+  async completeOnboarding(
+    token: string,
+    onboardingData: RegisterData
+  ): Promise<ApiResponse<AuthResponse & { requiresOnboarding?: boolean; success?: boolean; message?: string }>> {
+    // Валидация и санитизация данных
+    const sanitizedData: RegisterData = {
+      name: sanitizeString(onboardingData.name),
+      gender: onboardingData.gender ? sanitizeString(onboardingData.gender) : undefined,
+      activityLevel: onboardingData.activityLevel ? sanitizeString(onboardingData.activityLevel) : undefined,
+      referralSource: onboardingData.referralSource ? sanitizeString(onboardingData.referralSource) : undefined,
+      height: onboardingData.height ? String(sanitizeNumber(onboardingData.height, 50, 250) || '') : undefined,
+      weight: onboardingData.weight ? String(sanitizeNumber(onboardingData.weight, 20, 300) || '') : undefined,
+      goal: onboardingData.goal ? sanitizeString(onboardingData.goal) : undefined,
+      targetWeight: onboardingData.targetWeight ? String(sanitizeNumber(onboardingData.targetWeight, 20, 300) || '') : undefined,
+      speed: onboardingData.speed ? sanitizeString(onboardingData.speed) : undefined,
+      dietType: onboardingData.dietType ? sanitizeString(onboardingData.dietType) : undefined,
+      weightFluctuation: onboardingData.weightFluctuation ? sanitizeString(onboardingData.weightFluctuation) : undefined,
+    };
+
+    // Удаляем пустые поля
+    Object.keys(sanitizedData).forEach(key => {
+      if (!sanitizedData[key]) {
+        delete sanitizedData[key];
+      }
     });
+
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    return this.request<AuthResponse & { requiresOnboarding?: boolean; success?: boolean; message?: string }>(
+      API_ENDPOINTS.COMPLETE_ONBOARDING,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ onboardingData: sanitizedData }),
+      },
+      {
+        requiresAuth: true,
+        isCritical: true,
+      }
+    );
+  }
+
+  /**
+   * Проверка существования пользователя по email (Google)
+   */
+  async checkEmailByGoogle(email: string): Promise<ApiResponse<{ exists: boolean; user: any | null }>> {
+    // Валидация email
+    const sanitizedEmail = sanitizeString(email);
+    if (!validateEmail(sanitizedEmail)) {
+      return {
+        success: false,
+        error: 'Неверный формат email',
+      };
+    }
+
+    return this.request<{ exists: boolean; user: any | null }>(
+      API_ENDPOINTS.GOOGLE_CHECK_EMAIL,
+      {
+        method: 'POST',
+        body: JSON.stringify({ email: sanitizedEmail }),
+      },
+      {
+        requiresAuth: false,
+      }
+    );
+  }
+
+  /**
+   * Вход/регистрация через Google (mobile)
+   * @param payload - объект с idToken (Clerk session token), userId и опционально onboardingData и isClerkToken
+   */
+  async googleSignIn(
+    payload: { idToken: string; userId?: string; isClerkToken?: boolean; onboardingData?: RegisterData }
+  ): Promise<ApiResponse<AuthResponse & { isNewUser?: boolean; action?: string }>> {
+    // Валидация токена
+    if (!validateTokenFormat(payload.idToken)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    const requestBody: any = {
+      idToken: payload.idToken,
+    };
+
+    // Если это Clerk token, добавляем флаг и userId для бэкенда
+    if (payload.isClerkToken) {
+      requestBody.isClerkToken = true;
+      if (payload.userId) {
+        requestBody.userId = sanitizeString(payload.userId);
+      }
+    }
+
+    // Если есть данные опроса, валидируем и санитизируем их
+    if (payload.onboardingData) {
+      requestBody.onboardingData = {
+        name: sanitizeString(payload.onboardingData.name),
+        gender: payload.onboardingData.gender ? sanitizeString(payload.onboardingData.gender) : undefined,
+        activityLevel: payload.onboardingData.activityLevel ? sanitizeString(payload.onboardingData.activityLevel) : undefined,
+        referralSource: payload.onboardingData.referralSource ? sanitizeString(payload.onboardingData.referralSource) : undefined,
+        height: payload.onboardingData.height ? String(sanitizeNumber(payload.onboardingData.height, 50, 250) || '') : undefined,
+        weight: payload.onboardingData.weight ? String(sanitizeNumber(payload.onboardingData.weight, 20, 300) || '') : undefined,
+        goal: payload.onboardingData.goal ? sanitizeString(payload.onboardingData.goal) : undefined,
+        targetWeight: payload.onboardingData.targetWeight ? String(sanitizeNumber(payload.onboardingData.targetWeight, 20, 300) || '') : undefined,
+        speed: payload.onboardingData.speed ? sanitizeString(payload.onboardingData.speed) : undefined,
+        dietType: payload.onboardingData.dietType ? sanitizeString(payload.onboardingData.dietType) : undefined,
+        weightFluctuation: payload.onboardingData.weightFluctuation ? sanitizeString(payload.onboardingData.weightFluctuation) : undefined,
+      };
+    }
+
+    safeLog('info', 'Google Sign-In Request', sanitizeForLogging({
+      endpoint: API_ENDPOINTS.GOOGLE_MOBILE,
+      hasOnboardingData: !!payload.onboardingData,
+      isClerkToken: payload.isClerkToken,
+    }));
+
+    return this.request<AuthResponse & { isNewUser?: boolean; action?: string }>(
+      API_ENDPOINTS.GOOGLE_MOBILE,
+      {
+        method: 'POST',
+        body: JSON.stringify(requestBody),
+      },
+      {
+        requiresAuth: false,
+        isCritical: true, // Google авторизация - критичная операция
+      }
+    );
   }
 
   /**
@@ -363,27 +843,96 @@ class ApiService {
   /**
    * Анализ еды по фотографии
    */
-  async analyzeFoodImage(token: string, base64Image: string): Promise<ApiResponse<FoodAnalysisResponse>> {
-    return this.request<FoodAnalysisResponse>(API_ENDPOINTS.FOOD_ANALYZE, {
+  async analyzeFoodImage(
+    token: string,
+    base64Image: string,
+    language: 'ru' | 'kz' | 'en' = 'en'
+  ): Promise<ApiResponse<FoodAnalysisResponse>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация размера изображения (максимум 10MB в base64)
+    if (!base64Image || base64Image.length > 15 * 1024 * 1024) {
+      return {
+        success: false,
+        error: 'Размер изображения слишком большой (максимум 10MB)',
+      };
+    }
+
+    // Нормализация base64: если префикс data:image... отсутствует, добавляем jpeg по умолчанию
+    let normalizedBase64 = base64Image.trim();
+    const hasPrefix = /^data:image\/(jpeg|jpg|png|webp);base64,/.test(normalizedBase64);
+    if (!hasPrefix) {
+      normalizedBase64 = `data:image/jpeg;base64,${normalizedBase64}`;
+    }
+
+    // Повторная проверка формата base64
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,/.test(normalizedBase64)) {
+      return {
+        success: false,
+        error: 'Неверный формат изображения',
+      };
+    }
+
+    return this.request<FoodAnalysisResponse>(
+      API_ENDPOINTS.FOOD_ANALYZE,
+      {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ image: base64Image }),
-    });
+      body: JSON.stringify({ image: normalizedBase64, language }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
   }
 
   /**
    * Анализ еды по текстовому описанию
    */
   async analyzeFoodText(token: string, description: string): Promise<ApiResponse<FoodAnalysisResponse>> {
-    return this.request<FoodAnalysisResponse>(API_ENDPOINTS.FOOD_ANALYZE_TEXT, {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация и санитизация описания
+    const sanitizedDescription = sanitizeString(description);
+    if (!sanitizedDescription || sanitizedDescription.length < 3) {
+      return {
+        success: false,
+        error: 'Описание должно содержать минимум 3 символа',
+      };
+    }
+
+    if (sanitizedDescription.length > 500) {
+      return {
+        success: false,
+        error: 'Описание слишком длинное (максимум 500 символов)',
+      };
+    }
+
+    return this.request<FoodAnalysisResponse>(
+      API_ENDPOINTS.FOOD_ANALYZE_TEXT,
+      {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ description }),
-    });
+        body: JSON.stringify({ description: sanitizedDescription }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
   }
 
   /**
@@ -392,7 +941,13 @@ class ApiService {
   async getRecipesFromImage(
     token: string,
     base64Image: string,
-    options?: { goal?: string; dietType?: string; mealType?: MealType; text?: string }
+    options?: {
+      goal?: string;
+      dietType?: string;
+      mealType?: MealType;
+      text?: string;
+      language?: 'ru' | 'kz' | 'en';
+    }
   ): Promise<ApiResponse<{ detectedIngredients: any[]; recipes: any[] }>> {
     const body: any = {};
 
@@ -407,6 +962,7 @@ class ApiService {
     if (options?.goal) body.goal = options.goal;
     if (options?.dietType) body.dietType = options.dietType;
     if (options?.mealType) body.mealType = options.mealType;
+    if (options?.language) body.language = options.language;
 
     return this.request<{ detectedIngredients: any[]; recipes: any[] }>(API_ENDPOINTS.FOOD_RECIPES_FROM_IMAGE, {
       method: 'POST',
@@ -421,37 +977,87 @@ class ApiService {
    * Создать/Обновить запись wellness за день
    */
   async logWellness(token: string, data: WellnessLogData): Promise<ApiResponse<WellnessLogResponse>> {
-    return this.request<WellnessLogResponse>(API_ENDPOINTS.WELLNESS_LOG, {
+    return this.request<WellnessLogResponse>(
+      API_ENDPOINTS.WELLNESS_LOG,
+      {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(data),
-    });
+      },
+      {
+        requiresAuth: true,
+      }
+    );
   }
 
   /**
    * Получить запись за конкретный день
    */
   async getWellnessByDate(token: string, date: string): Promise<ApiResponse<WellnessLog>> {
-    return this.request<WellnessLog>(API_ENDPOINTS.WELLNESS_LOG_BY_DATE(date), {
+    // Валидация токена перед запросом
+    if (!token || typeof token !== 'string' || token.trim().length === 0) {
+      console.error('❌ getWellnessByDate: Invalid or missing token');
+      return {
+        success: false,
+        error: 'Токен авторизации отсутствует или невалиден',
+      };
+    }
+
+    // Проверка формата токена (JWT обычно начинается с определенных символов)
+    if (!validateTokenFormat(token)) {
+      console.error('❌ getWellnessByDate: Token format validation failed');
+      return {
+        success: false,
+        error: 'Неверный формат токена авторизации',
+      };
+    }
+
+    console.log('✅ getWellnessByDate: Token validated, length:', token.length);
+
+    return this.request<WellnessLog>(
+      API_ENDPOINTS.WELLNESS_LOG_BY_DATE(date),
+      {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-    });
+      },
+      {
+        requiresAuth: true,
+        cache: {
+          key: `wellness:${date}`,
+          ttlMs: 5 * 60 * 1000,
+          persist: true,
+          strategy: 'cache-first',
+        },
+      }
+    );
   }
 
   /**
    * Получить последние записи
    */
   async getRecentWellness(token: string, limit: number = 7): Promise<ApiResponse<WellnessRecentResponse>> {
-    return this.request<WellnessRecentResponse>(`${API_ENDPOINTS.WELLNESS_RECENT}?limit=${limit}`, {
+    return this.request<WellnessRecentResponse>(
+      `${API_ENDPOINTS.WELLNESS_RECENT}?limit=${limit}`,
+      {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-    });
+      },
+      {
+        requiresAuth: true,
+        cache: {
+          key: `wellness:recent:${limit}`,
+          ttlMs: 2 * 60 * 1000,
+          persist: true,
+          strategy: 'cache-first',
+        },
+      }
+    );
   }
 
   /**
@@ -487,12 +1093,41 @@ class ApiService {
    * Получить питание за день
    */
   async getNutritionByDate(token: string, date: string): Promise<ApiResponse<NutritionDailyData | null>> {
+    // Валидация токена перед запросом
+    if (!token || typeof token !== 'string' || token.trim().length === 0) {
+      console.error('❌ getNutritionByDate: Invalid or missing token');
+      return {
+        success: false,
+        error: 'Токен авторизации отсутствует или невалиден',
+      };
+    }
+
+    // Проверка формата токена (JWT обычно начинается с определенных символов)
+    if (!validateTokenFormat(token)) {
+      console.error('❌ getNutritionByDate: Token format validation failed');
+      return {
+        success: false,
+        error: 'Неверный формат токена авторизации',
+      };
+    }
+
+    console.log('✅ getNutritionByDate: Token validated, length:', token.length);
+
     const response = await this.request<{ success: boolean; data: NutritionDailyData | null }>(
       API_ENDPOINTS.NUTRITION_BY_DATE(date),
       {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${token}`,
+        },
+      },
+      {
+        requiresAuth: true,
+        cache: {
+          key: `nutrition:${date}`,
+          ttlMs: 5 * 60 * 1000, // 5 минут для даты
+          persist: true,
+          strategy: 'cache-first',
         },
       }
     );
@@ -552,8 +1187,20 @@ class ApiService {
    */
   async transformBody(
     token: string,
-    payload: { imageBase64: string; currentWeight: number; weightDelta: number; style?: string }
+    payload: { imageBase64: string; goal?: '+' | '-'; weightDelta?: number; style?: string }
   ): Promise<ApiResponse<BodyTransformResponse>> {
+    const normalizedPayload = { ...payload };
+
+    // Если weightDelta не передан, используем goal: "+" => +20, "-" => -20, иначе fallback -20
+    if (typeof normalizedPayload.weightDelta !== 'number') {
+      if (normalizedPayload.goal === '+') {
+        normalizedPayload.weightDelta = 20;
+      } else if (normalizedPayload.goal === '-') {
+        normalizedPayload.weightDelta = -20;
+      } else {
+        normalizedPayload.weightDelta = -20;
+      }
+    }
     const response = await this.request<{ success: boolean; data: string; meta: BodyTransformResponseMeta }>(
       API_ENDPOINTS.BODY_TRANSFORM,
       {
@@ -736,6 +1383,88 @@ class ApiService {
   }
 
   /**
+   * Диапазон выполнений тренировок для графиков
+   */
+  async getWorkoutCompletionRange(
+    token: string,
+    start?: string,
+    end?: string
+  ): Promise<ApiResponse<{ date: string; completed: boolean; workoutTitle?: string; focus?: string }[]>> {
+    if (!token) {
+      return { success: false, error: 'Не указан токен' };
+    }
+
+    const query: string[] = [];
+    if (start) query.push(`start=${encodeURIComponent(start)}`);
+    if (end) query.push(`end=${encodeURIComponent(end)}`);
+    const url =
+      query.length > 0
+        ? `${API_ENDPOINTS.WORKOUT_COMPLETION_RANGE}?${query.join('&')}`
+        : API_ENDPOINTS.WORKOUT_COMPLETION_RANGE;
+
+    const response = await this.request(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!response.success) {
+      return response;
+    }
+
+    const payload: any = response.data;
+    return {
+      success: true,
+      data: payload?.data || payload,
+    };
+  }
+
+  /**
+   * Диапазон выполнений тренировок (для графиков)
+   */
+  async getWorkoutCompletionRange(
+    token: string,
+    start?: string,
+    end?: string
+  ): Promise<ApiResponse<{ date: string; completed: boolean; workoutTitle?: string; focus?: string }[]>> {
+    if (!token) {
+      return { success: false, error: 'Не указан токен' };
+    }
+
+    const query = [];
+    if (start) query.push(`start=${encodeURIComponent(start)}`);
+    if (end) query.push(`end=${encodeURIComponent(end)}`);
+    const url =
+      query.length > 0
+        ? `${API_ENDPOINTS.WORKOUT_COMPLETION_RANGE}?${query.join('&')}`
+        : API_ENDPOINTS.WORKOUT_COMPLETION_RANGE;
+
+    const response = await this.request(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!response.success) {
+      return response;
+    }
+
+    const payload: any = response.data;
+    return {
+      success: true,
+      data: payload?.data || payload,
+    };
+  }
+
+  /**
    * Получить тренировку на конкретную дату
    */
   async getWorkoutByDate(
@@ -757,10 +1486,20 @@ class ApiService {
     }
 
     const payload: any = response.data;
+    const innerSuccess = payload?.success;
+    const innerData = payload?.data;
+
+    // Бэкенд может вернуть { success: false, data: null, message: '...' } с HTTP 200
+    if (innerSuccess === false || !innerData) {
+      return {
+        success: false,
+        error: payload?.message || 'Тренировка на эту дату не найдена',
+      };
+    }
 
     return {
       success: true,
-      data: payload?.data || payload,
+      data: innerData,
     };
   }
 
@@ -816,10 +1555,20 @@ class ApiService {
     }
 
     const payload: any = response.data;
+    const innerSuccess = payload?.success;
+    const innerData = payload?.data;
+
+    // Бэкенд может вернуть { success: false, data: null, message: '...' } с HTTP 200
+    if (innerSuccess === false || !innerData) {
+      return {
+        success: false,
+        error: payload?.message || 'Тренировка на эту дату не найдена',
+      };
+    }
 
     return {
       success: true,
-      data: payload?.data || payload,
+      data: innerData,
     };
   }
 

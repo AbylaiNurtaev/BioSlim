@@ -11,6 +11,13 @@ const EditProfileScreen = ({ navigation }: any) => {
   const { userProfile, updateUserProfile } = useOnboarding();
   const { t } = useLanguage();
   const [isSaving, setIsSaving] = useState(false);
+  const isFemale =
+    userProfile?.gender &&
+    (userProfile.gender.toLowerCase().includes('жен') || userProfile.gender.toLowerCase() === 'female');
+  const accentColor = isFemale ? '#F472B6' : '#F97316';
+  const accentColorDark = isFemale ? '#EC4899' : '#EA580C';
+  const accentSoftBg = isFemale ? 'rgba(244,114,182,0.12)' : 'rgba(249,115,22,0.12)';
+  const accentSoftBorder = isFemale ? 'rgba(244,114,182,0.35)' : 'rgba(249,115,22,0.35)';
   
   // Инициализируем состояние текущими значениями профиля
   const [formData, setFormData] = useState({
@@ -20,10 +27,8 @@ const EditProfileScreen = ({ navigation }: any) => {
     weight: userProfile?.weight || '',
     targetWeight: userProfile?.targetWeight || '',
     goal: userProfile?.goal || '',
-    activityLevel: userProfile?.activityLevel || '',
     dietType: userProfile?.dietType || '',
     speed: userProfile?.speed || '',
-    weightFluctuation: userProfile?.weightFluctuation || '',
   });
 
   const updateField = (field: string, value: string) => {
@@ -67,7 +72,10 @@ const EditProfileScreen = ({ navigation }: any) => {
           [
             {
               text: 'OK',
-              onPress: () => navigation.goBack()
+              onPress: () => {
+                // Обновляем профиль заново, чтобы сбросить кэш и увидеть новые данные
+                navigation.goBack();
+              }
             }
           ]
         );
@@ -122,7 +130,11 @@ const EditProfileScreen = ({ navigation }: any) => {
             key={option}
             style={[
               styles.optionChip,
-              formData[field] === option && styles.optionChipActive
+              formData[field] === option && {
+                backgroundColor: accentColor,
+                borderColor: accentColor,
+                shadowColor: accentColor,
+              },
             ]}
             onPress={() => updateField(field, option)}
             disabled={isSaving}
@@ -130,7 +142,7 @@ const EditProfileScreen = ({ navigation }: any) => {
             <Text
               style={[
                 styles.optionChipText,
-                formData[field] === option && styles.optionChipTextActive
+                formData[field] === option && { color: '#FFFFFF' }
               ]}
             >
               {option}
@@ -165,14 +177,14 @@ const EditProfileScreen = ({ navigation }: any) => {
             </View>
 
             {/* Основная информация */}
-            <View style={styles.section}>
+            <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>👤 {t('editProfile.mainInfo')}</Text>
               {renderInputField(t('editProfile.name'), 'name', t('editProfile.namePlaceholder'))}
               {renderSelectField(t('editProfile.gender'), 'gender', t('editProfile.genderOptions') as string[])}
             </View>
 
             {/* Физические параметры */}
-            <View style={styles.section}>
+            <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>📏 {t('editProfile.physicalParams')}</Text>
               {renderInputField(t('editProfile.height'), 'height', t('editProfile.heightPlaceholder'), 'numeric', '📐')}
               {renderInputField(t('editProfile.currentWeight'), 'weight', t('editProfile.currentWeightPlaceholder'), 'numeric', '⚖️')}
@@ -180,7 +192,7 @@ const EditProfileScreen = ({ navigation }: any) => {
             </View>
 
             {/* Цели и активность */}
-            <View style={styles.section}>
+            <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>🎯 {t('editProfile.goalsActivity')}</Text>
               {renderSelectField(
                 t('editProfile.goal'),
@@ -192,25 +204,15 @@ const EditProfileScreen = ({ navigation }: any) => {
                 'speed',
                 t('editProfile.speedOptions') as string[]
               )}
-              {renderSelectField(
-                t('editProfile.activityLevel'),
-                'activityLevel',
-                t('editProfile.activityOptions') as string[]
-              )}
             </View>
 
             {/* Питание */}
-            <View style={styles.section}>
+            <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>🍽️ {t('editProfile.nutrition')}</Text>
               {renderSelectField(
                 t('editProfile.dietType'),
                 'dietType',
                 t('editProfile.dietOptions') as string[]
-              )}
-              {renderSelectField(
-                t('editProfile.weightFluctuation'),
-                'weightFluctuation',
-                t('editProfile.fluctuationOptions') as string[]
               )}
             </View>
           </View>
@@ -225,7 +227,7 @@ const EditProfileScreen = ({ navigation }: any) => {
             activeOpacity={0.8}
           >
             <LinearGradient
-              colors={isSaving ? ['#9CA3AF', '#6B7280'] : ['#10B981', '#059669']}
+            colors={isSaving ? ['#9CA3AF', '#6B7280'] : [accentColor, accentColorDark]}
               style={styles.saveGradient}
             >
               <Text style={styles.saveButtonText}>
@@ -242,116 +244,124 @@ const EditProfileScreen = ({ navigation }: any) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: '#F4F5F7',
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingHorizontal: 18,
+    paddingBottom: 32,
+    gap: 14,
   },
   content: {
-    paddingHorizontal: 24,
+    gap: 14,
   },
   header: {
     alignItems: 'center',
-    marginTop: 20,
-    marginBottom: 32,
+    marginTop: 12,
+    marginBottom: 12,
   },
   emoji: {
-    fontSize: 64,
-    marginBottom: 16,
+    fontSize: 52,
+    marginBottom: 10,
   },
   title: {
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: '800',
     color: COLORS.text,
-    marginBottom: 8,
+    marginBottom: 6,
     textAlign: 'center',
+    letterSpacing: -0.3,
   },
   subtitle: {
-    fontSize: 15,
-    color: COLORS.textLight,
+    fontSize: 14,
+    color: 'rgba(65,77,84,0.7)',
     textAlign: 'center',
-    lineHeight: 22,
-    paddingHorizontal: 20,
-  },
-  section: {
-    marginBottom: 24,
+    lineHeight: 20,
+    paddingHorizontal: 16,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 16,
-  },
-  inputGroup: {
-    marginBottom: 20,
-  },
-  inputLabel: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '800',
     color: COLORS.text,
     marginBottom: 10,
+    letterSpacing: -0.2,
+  },
+  sectionCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(17,24,39,0.06)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 3,
+    gap: 10,
+  },
+  inputGroup: {
+    marginBottom: 10,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 6,
   },
   input: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    padding: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 16,
     color: COLORS.text,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
-    shadowRadius: 4,
+    shadowRadius: 6,
     elevation: 1,
-    borderWidth: 1.5,
-    borderColor: '#F0F0F0',
+    borderWidth: 1.2,
+    borderColor: 'rgba(148,163,184,0.35)',
   },
   optionsContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   optionChip: {
     backgroundColor: '#FFFFFF',
     paddingVertical: 10,
-    paddingHorizontal: 18,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: '#E5E7EB',
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    borderColor: 'rgba(148,163,184,0.35)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
     shadowRadius: 2,
     elevation: 1,
   },
-  optionChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
   optionChipText: {
     fontSize: 14,
     fontWeight: '600',
     color: COLORS.text,
   },
-  optionChipTextActive: {
-    color: '#FFFFFF',
-  },
   footer: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingBottom: 20,
     paddingTop: 12,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F0F0F0',
+    borderTopColor: '#E5E7EB',
   },
   saveButton: {
     borderRadius: 16,
     overflow: 'hidden',
-    shadowColor: '#10B981',
+    shadowColor: COLORS.primary,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.28,
     shadowRadius: 12,
     elevation: 6,
   },

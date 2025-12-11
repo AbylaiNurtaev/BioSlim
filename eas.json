@@ -1,0 +1,15 @@
+{
+    "cli": {
+      "version": ">= 3.0.0"
+    },
+    "build": {
+      "development": {
+        "android": {
+          "buildType": "apk"
+        }
+      },
+      "preview": {},
+      "production": {}
+    }
+  }
+  

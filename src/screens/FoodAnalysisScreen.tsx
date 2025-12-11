@@ -10,12 +10,14 @@ import { useNutrition } from '../context/NutritionContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { useLanguage } from '../context/LanguageContext';
+import { translateText } from '../utils/translation';
+import { LayoutAnimation, Platform, UIManager } from 'react-native';
 
 interface FoodAnalysisScreenProps {
   navigation: any;
   route: {
     params: {
-      analysisData: { foodAnalysis: FoodAnalysis };
+      analysisData: { foodAnalysis: FoodAnalysis } | FoodAnalysis;
       imageUri: string | null;
       mealType?: string;
       date?: string;
@@ -23,26 +25,59 @@ interface FoodAnalysisScreenProps {
   };
 }
 
+// 💥 Усиленная функция декодирования 💥
+const decodeIfEncoded = (value: string): string => {
+  if (!value) return '';
+  let result = value;
+  try {
+    // Проверяем, похоже ли значение на URI-encoded строку
+    // Повторяем декодирование, пока находятся закодированные символы (для двойного кодирования)
+    while (/%[0-9A-Fa-f]{2}/i.test(result)) {
+      const decoded = decodeURIComponent(result);
+      if (decoded === result) {
+          break; // Если ничего не изменилось, останавливаем
+      }
+      result = decoded;
+    }
+    return result;
+  } catch (e) {
+    console.warn('Decoding failed for:', value, e);
+    return value; // Возвращаем исходное значение при ошибке
+  }
+};
+
+const normalizeFoodAnalysis = (fa: FoodAnalysis): FoodAnalysis => ({
+  ...fa,
+  // Применяем декодирование сразу при нормализации данных
+  identifiedFood: decodeIfEncoded(fa?.identifiedFood || ''), 
+});
+
+// Разрешаем анимации лейаута на Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
 const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, route }) => {
   const { analysisData, imageUri, mealType: routeMealType, date } = route.params;
   const { authToken } = useOnboarding();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const [translatedFoodName, setTranslatedFoodName] = React.useState<string>('');
   const {
     addNutritionEntry,
     updateNutritionEntry,
     getNutritionByDate,
     findEntry,
   } = useNutrition();
-  
+
   // Проверяем структуру данных - может быть вложенная или прямая структура
   let initialFoodAnalysis: FoodAnalysis;
-  
-  if ('foodAnalysis' in analysisData) {
+
+  if (analysisData && 'foodAnalysis' in analysisData) {
     initialFoodAnalysis = analysisData.foodAnalysis;
   } else {
     initialFoodAnalysis = analysisData as FoodAnalysis;
   }
-  
+
   if (!initialFoodAnalysis || !initialFoodAnalysis.nutritionFactsPerPortion) {
     console.error('Invalid data structure:', analysisData);
     return (
@@ -56,8 +91,20 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       </SafeAreaView>
     );
   }
-  
-  const [foodAnalysis, setFoodAnalysis] = useState<FoodAnalysis>(initialFoodAnalysis);
+
+  // --- Вычисление начальных значений ---
+  const decodedInitialName = decodeIfEncoded(initialFoodAnalysis.identifiedFood);
+  const mealTypeNormalized: MealType = useMemo(() => {
+    if (isValidMealType(routeMealType)) {
+      return routeMealType as MealType;
+    }
+    return getMealTypeByTime();
+  }, [routeMealType]);
+  // --- Конец вычисления начальных значений ---
+
+  const [foodAnalysis, setFoodAnalysis] = useState<FoodAnalysis>(
+    normalizeFoodAnalysis(initialFoodAnalysis) // Начальная нормализация (декодирование)
+  );
   const [viewMode, setViewMode] = useState<'portion' | '100g'>('portion');
   const [isSaving, setIsSaving] = useState(false);
   const [isCheckingExisting, setIsCheckingExisting] = useState(false);
@@ -67,18 +114,24 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [selectedMealType, setSelectedMealType] = useState<MealType>(mealTypeNormalized);
   const [showMealTypeSelector, setShowMealTypeSelector] = useState(false);
-  
+
   // Состояния для редактирования
-  const [editedName, setEditedName] = useState(foodAnalysis.identifiedFood);
+  const [editedName, setEditedName] = useState(decodedInitialName);
   const [editedPortion, setEditedPortion] = useState(foodAnalysis.portionSize || '');
   const [editedCalories, setEditedCalories] = useState(foodAnalysis.nutritionFactsPerPortion?.calories || '');
   const [editedProtein, setEditedProtein] = useState(foodAnalysis.nutritionFactsPerPortion?.protein || '');
   const [editedFat, setEditedFat] = useState(foodAnalysis.nutritionFactsPerPortion?.fat || '');
   const [editedCarbs, setEditedCarbs] = useState(foodAnalysis.nutritionFactsPerPortion?.carbs || '');
+  const [isNameExpanded, setIsNameExpanded] = useState(false);
 
-  const nutritionData = viewMode === 'portion' 
-    ? foodAnalysis.nutritionFactsPerPortion 
-    : foodAnalysis.nutritionFactsPer100g;
+  const nutritionData = useMemo(() => {
+    const data = viewMode === 'portion'
+      ? foodAnalysis.nutritionFactsPerPortion
+      : foodAnalysis.nutritionFactsPer100g;
+
+    // Убеждаемся, что data не null/undefined
+    return (data || foodAnalysis.nutritionFactsPerPortion || {}) as any;
+  }, [viewMode, foodAnalysis]);
 
   const normalizedDate = useMemo(() => {
     if (date) {
@@ -87,16 +140,37 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     return new Date().toISOString().split('T')[0];
   }, [date]);
 
-  const mealTypeNormalized: MealType = useMemo(() => {
-    if (isValidMealType(routeMealType)) {
-      return routeMealType;
-    }
-    return getMealTypeByTime();
-  }, [routeMealType]);
 
   useEffect(() => {
     setSelectedMealType(mealTypeNormalized);
   }, [mealTypeNormalized]);
+
+  // Улучшенная логика перевода
+  useEffect(() => {
+    const translateFoodName = async () => {
+      // Используем оригинальное, но декодированное название
+      const originalName = decodeIfEncoded(foodAnalysis?.identifiedFood || '');
+      if (originalName && language) {
+        try {
+          const translated = await translateText(originalName, language);
+          // Устанавливаем перевод, только если он не пустой и не равен оригиналу
+          if (translated && translated.toLowerCase() !== originalName.toLowerCase()) {
+            setTranslatedFoodName(translated);
+          } else {
+            // Если перевод не удался или вернул то же самое, очищаем
+            setTranslatedFoodName('');
+          }
+        } catch (error) {
+          console.error('Translation failed:', error);
+          setTranslatedFoodName(''); // Очищаем при ошибке
+        }
+      } else {
+        setTranslatedFoodName('');
+      }
+    };
+    translateFoodName();
+  }, [foodAnalysis?.identifiedFood, language]);
+
 
   useEffect(() => {
     let isMounted = true;
@@ -104,7 +178,6 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     const loadExistingEntry = async () => {
       try {
         setIsCheckingExisting(true);
-        await getNutritionByDate(normalizedDate);
 
         if (!isMounted) {
           return;
@@ -151,21 +224,40 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
     try {
       const result = await apiService.analyzeFoodText(authToken, text.trim());
-      
-      setIsAnalyzing(false);
 
       if (result.success && result.data) {
-        const foodData = result.data.data || result.data;
-        const newAnalysis = 'foodAnalysis' in foodData ? foodData.foodAnalysis : foodData as FoodAnalysis;
+        const payload: any = result.data as any;
+        const foodData = payload?.data || result.data;
+        const newAnalysisRaw = 'foodAnalysis' in foodData ? foodData.foodAnalysis : (foodData as FoodAnalysis);
         
+        // 💥 Используем normalizeFoodAnalysis для декодирования входящих данных
+        const newAnalysis = normalizeFoodAnalysis(newAnalysisRaw); 
+
         // Если пользователь явно редактировал название, сохраняем его введенное название
         if (preserveName) {
-          newAnalysis.identifiedFood = preserveName;
+          // Имя, введенное пользователем, уже должно быть чистым, но декодируем на всякий случай
+          newAnalysis.identifiedFood = decodeIfEncoded(preserveName); 
         }
-        
+
         setFoodAnalysis(newAnalysis);
+
+        // Переводим название еды на язык пользователя (обновленная логика)
+        if (newAnalysis.identifiedFood) {
+          try {
+            const translated = await translateText(newAnalysis.identifiedFood, language);
+            if (translated && translated.toLowerCase() !== newAnalysis.identifiedFood.toLowerCase()) {
+              setTranslatedFoodName(translated);
+            } else {
+              setTranslatedFoodName('');
+            }
+          } catch (e) {
+            console.error('Translation error during re-analysis:', e);
+            setTranslatedFoodName('');
+          }
+        }
+
         // Обновляем значения в форме редактирования
-        setEditedName(newAnalysis.identifiedFood);
+        setEditedName(decodeIfEncoded(newAnalysis.identifiedFood));
         setEditedPortion(newAnalysis.portionSize || '');
         setEditedCalories(newAnalysis.nutritionFactsPerPortion?.calories || '');
         setEditedProtein(newAnalysis.nutritionFactsPerPortion?.protein || '');
@@ -180,15 +272,17 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
         );
       }
     } catch (error: any) {
-      setIsAnalyzing(false);
       Alert.alert(t('foodAnalysis.error') as string, t('foodAnalysis.analysisError') as string);
       console.error('Text analysis error:', error);
+    } finally {
+      setIsAnalyzing(false);
     }
   };
 
   // Функция для сохранения изменений
   const handleSaveEdit = () => {
-    const nameChanged = editedName !== foodAnalysis.identifiedFood;
+    const cleanEditedName = decodeIfEncoded(editedName.trim()); // 💥 Убеждаемся, что имя чистое
+    const nameChanged = cleanEditedName !== foodAnalysis.identifiedFood.trim();
     const portionChanged = editedPortion !== (foodAnalysis.portionSize || '');
     const caloriesChanged = editedCalories !== (foodAnalysis.nutritionFactsPerPortion?.calories || '');
     const proteinChanged = editedProtein !== (foodAnalysis.nutritionFactsPerPortion?.protein || '');
@@ -197,25 +291,26 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
     // Если изменилось только название - отправляем запрос к AI, но сохраняем введенное пользователем название
     if (nameChanged && !portionChanged && !caloriesChanged && !proteinChanged && !fatChanged && !carbsChanged) {
-      handleAnalyzeText(editedName, editedName); // Передаем editedName как preserveName
+      // Имя будет сохранено в новой аналитике, а затем переведено через useEffect
+      handleAnalyzeText(cleanEditedName, cleanEditedName);
       return;
     }
 
     // Если изменились другие параметры - просто обновляем локально
-    const portionGrams = parseFloat(editedPortion) || parseFloat(foodAnalysis.portionSize || '0') || 100;
-    const oldPortionGrams = parseFloat(foodAnalysis.portionSize || '0') || 100;
-    const portionRatio = oldPortionGrams > 0 ? portionGrams / oldPortionGrams : 1;
+    const portionGrams = parseToNumber(editedPortion) || parseToNumber(foodAnalysis.portionSize) || 100;
+    const oldPortionGrams = parseToNumber(foodAnalysis.portionSize) || 100;
 
-    // Пересчитываем значения на 100г пропорционально
-    const calculatePer100g = (value: string, ratio: number) => {
-      const num = parseFloat(value) || 0;
-      const per100g = oldPortionGrams > 0 ? (num / oldPortionGrams) * 100 : num;
+    // Пересчитываем значения на 100г
+    const calculatePer100g = (value: string) => {
+      const num = parseToNumber(value);
+          if (portionGrams === 0) return String(Math.round(num * 100) / 100);
+          const per100g = (num / portionGrams) * 100; 
       return String(Math.round(per100g * 100) / 100);
     };
 
     const updatedAnalysis: FoodAnalysis = {
       ...foodAnalysis,
-      identifiedFood: editedName,
+      identifiedFood: cleanEditedName, // Используем декодированное и чистое имя
       portionSize: editedPortion,
       nutritionFactsPerPortion: {
         ...foodAnalysis.nutritionFactsPerPortion,
@@ -230,10 +325,10 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       },
       nutritionFactsPer100g: {
         ...foodAnalysis.nutritionFactsPer100g,
-        calories: calculatePer100g(editedCalories, portionRatio),
-        protein: calculatePer100g(editedProtein, portionRatio),
-        fat: calculatePer100g(editedFat, portionRatio),
-        carbs: calculatePer100g(editedCarbs, portionRatio),
+        calories: calculatePer100g(editedCalories),
+        protein: calculatePer100g(editedProtein),
+        fat: calculatePer100g(editedFat),
+        carbs: calculatePer100g(editedCarbs),
         fiber: foodAnalysis.nutritionFactsPer100g?.fiber || '',
         sugar: foodAnalysis.nutritionFactsPer100g?.sugar || '',
         sodium: foodAnalysis.nutritionFactsPer100g?.sodium || '',
@@ -242,8 +337,8 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     };
 
     setFoodAnalysis(updatedAnalysis);
-    // Обновляем значения в форме редактирования
-    setEditedName(updatedAnalysis.identifiedFood);
+    // Обновляем значения в форме редактирования 
+    setEditedName(decodeIfEncoded(updatedAnalysis.identifiedFood));
     setEditedPortion(updatedAnalysis.portionSize || '');
     setEditedCalories(updatedAnalysis.nutritionFactsPerPortion?.calories || '');
     setEditedProtein(updatedAnalysis.nutritionFactsPerPortion?.protein || '');
@@ -255,34 +350,38 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   const parseToNumber = (value: any): number => {
     if (value === undefined || value === null) return 0;
     const raw = String(value).replace(',', '.');
-    const match = raw.match(/-?\d+(?:\.\d+)?/);
-    if (!match) return 0;
-    const parsed = parseFloat(match[0]);
+    const parsed = parseFloat(raw);
     return Number.isNaN(parsed) ? 0 : parsed;
   };
 
   const buildNotes = () => {
+    // Используем исходное/переведенное название в заметках для ясности
+    const foodName = translatedFoodName || decodeIfEncoded(foodAnalysis.identifiedFood);
+
     const hints = Array.isArray(foodAnalysis.additionalNotes)
       ? foodAnalysis.additionalNotes.filter(Boolean)
       : [];
 
     const summaryParts = [] as string[];
 
+    // В заметках используем данные порции
+    const portionData = (foodAnalysis.nutritionFactsPerPortion || nutritionData || {}) as any;
+
     if (foodAnalysis.portionSize) {
       summaryParts.push(`${t('foodAnalysis.portion') as string} ${foodAnalysis.portionSize} г`);
     }
 
-    const caloriesText = nutritionData?.calories
-      ? `${t('foodAnalysis.calories') as string} ${parseToNumber(nutritionData.calories)} ккал`
+    const caloriesText = portionData?.calories
+      ? `${t('foodAnalysis.calories') as string} ${parseToNumber(portionData.calories)} ккал`
       : null;
     if (caloriesText) {
       summaryParts.push(caloriesText);
     }
 
     const macrosBrief = [
-      { label: 'Б', value: nutritionData?.protein },
-      { label: 'Ж', value: nutritionData?.fat },
-      { label: 'У', value: nutritionData?.carbs },
+      { label: 'Б', value: portionData?.protein },
+      { label: 'Ж', value: portionData?.fat },
+      { label: 'У', value: portionData?.carbs },
     ]
       .map((macro) => {
         const parsed = parseToNumber(macro.value);
@@ -295,9 +394,10 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       summaryParts.push(macrosBrief);
     }
 
+    // Добавляем название блюда первым
     const summaryText = summaryParts.join(' • ');
 
-    const notesPayload = [summaryText, ...hints].filter(Boolean);
+    const notesPayload = [foodName, summaryText, ...hints].filter(Boolean);
     if (notesPayload.length === 0) {
       return undefined;
     }
@@ -310,8 +410,8 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       return;
     }
 
-    const portionGrams = parseToNumber(foodAnalysis.recognizedServingSize || foodAnalysis.portionSize);
-    const portionData = foodAnalysis.nutritionFactsPerPortion || nutritionData;
+    const portionGrams = parseToNumber(foodAnalysis.portionSize);
+    const portionData = (foodAnalysis.nutritionFactsPerPortion || {}) as any;
 
     const mealTypeToSave = isValidMealType(selectedMealType)
       ? selectedMealType
@@ -320,7 +420,8 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     const payload: NutritionLogInput = {
       date: normalizedDate,
       mealType: mealTypeToSave,
-      mealName: foodAnalysis.identifiedFood || (t('foodAnalysis.dish') as string),
+      // В качестве имени для записи используем исходное название (оно уже декодировано и чистое)
+      mealName: foodAnalysis.identifiedFood || (t('foodAnalysis.dish') as string), 
       grams: portionGrams,
       calories: parseToNumber(portionData?.calories),
       protein: parseToNumber(portionData?.protein),
@@ -364,10 +465,10 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
     return (
       <View style={styles.imageContainer}>
-        <Image source={{ uri: imageUri }} style={styles.foodImage} />
-        
+        {imageUri && <Image source={{ uri: imageUri }} style={styles.foodImage} />}
+
         {/* Кнопка назад */}
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}
         >
@@ -379,13 +480,29 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     );
   };
 
-  const renderMacronutrients = () => (
+  const renderMacronutrients = () => {
+    const displayName = translatedFoodName || decodeIfEncoded(foodAnalysis.identifiedFood);
+
+    const toggleName = () => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setIsNameExpanded(prev => !prev);
+    };
+
+    return (
     <View style={styles.section}>
       {/* Основная информационная карта */}
       <View style={styles.mainInfoCard}>
         <View style={styles.foodNameSection}>
-          <Text style={styles.foodNameText}>{foodAnalysis.identifiedFood}</Text>
-          <TouchableOpacity 
+          <TouchableOpacity activeOpacity={0.8} onPress={toggleName} style={{ flex: 1 }}>
+            <Text
+              style={styles.foodNameText}
+              numberOfLines={isNameExpanded ? undefined : 2}
+              ellipsizeMode="tail"
+            >
+              {displayName}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={styles.editButton}
             onPress={() => setIsEditing(true)}
           >
@@ -393,23 +510,23 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             <Text style={styles.editButtonText}>{t('foodAnalysis.edit') as string}</Text>
           </TouchableOpacity>
         </View>
-        
+
         <View style={styles.statsRow}>
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>{t('foodAnalysis.portion') as string}</Text>
             <View style={styles.statValueContainer}>
               <Text style={styles.statIcon}>⚖️</Text>
-              <Text style={styles.statValue}>{foodAnalysis.portionSize}г</Text>
+              <Text style={styles.statValue}>{foodAnalysis.portionSize || '0'}г</Text>
             </View>
           </View>
-          
+
           <View style={styles.statDivider} />
-          
+
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>{t('foodAnalysis.calories') as string}</Text>
             <View style={styles.statValueContainer}>
               <Text style={styles.statIcon}>🔥</Text>
-              <Text style={styles.statValue}>{nutritionData.calories} ккал</Text>
+              <Text style={styles.statValue}>{parseToNumber(nutritionData.calories)} ккал</Text>
             </View>
           </View>
         </View>
@@ -452,51 +569,52 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
         <View style={styles.macroItem}>
           <Image source={require('../../assets/meat.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.protein') as string}</Text>
-          <Text style={styles.macroValueCompact}>{nutritionData.protein}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.protein)}г</Text>
         </View>
         <View style={styles.macroDivider} />
         <View style={styles.macroItem}>
           <Image source={require('../../assets/avocado.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.fat') as string}</Text>
-          <Text style={styles.macroValueCompact}>{nutritionData.fat}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.fat)}г</Text>
         </View>
         <View style={styles.macroDivider} />
         <View style={styles.macroItem}>
           <Image source={require('../../assets/bread.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.carbs') as string}</Text>
-          <Text style={styles.macroValueCompact}>{nutritionData.carbs}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.carbs)}г</Text>
         </View>
       </View>
     </View>
   );
+  };
 
   const renderDetailedNutrition = () => (
     <View style={styles.section}>
       <View style={styles.detailsRow}>
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.fiber') as string}</Text>
-          <Text style={styles.detailValueCompact}>{nutritionData.fiber}г</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.fiber)}г</Text>
         </View>
-        
+
         <View style={styles.detailDivider} />
-        
+
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.sugar') as string}</Text>
-          <Text style={styles.detailValueCompact}>{nutritionData.sugar}г</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sugar)}г</Text>
         </View>
-        
+
         <View style={styles.detailDivider} />
-        
+
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.sodium') as string}</Text>
-          <Text style={styles.detailValueCompact}>{nutritionData.sodium}мг</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sodium)}мг</Text>
         </View>
-        
+
         <View style={styles.detailDivider} />
-        
+
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.cholesterol') as string}</Text>
-          <Text style={styles.detailValueCompact}>{nutritionData.cholesterol}мг</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.cholesterol)}мг</Text>
         </View>
       </View>
     </View>
@@ -521,6 +639,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
           <ScrollView style={styles.modalScroll}>
             {isAnalyzing ? (
               <View style={styles.skeletonContainer}>
+                {/* Скелетон */}
                 <SkeletonLoader width="100%" height={80} borderRadius={12} style={{ marginBottom: 20 }} />
                 <SkeletonLoader width="100%" height={20} borderRadius={8} style={{ marginBottom: 8 }} />
                 <SkeletonLoader width="100%" height={48} borderRadius={12} style={{ marginBottom: 20 }} />
@@ -552,7 +671,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
                 <View style={styles.editField}>
                   <View style={styles.editLabelRow}>
                     <Scale size={18} color="#111214" strokeWidth={2} />
-                    <Text style={styles.editLabel}>{t('foodAnalysis.portionSize') as string}</Text>
+                    <Text style={styles.editLabel}>{t('foodAnalysis.portionSize') as string} (г)</Text>
                   </View>
                   <TextInput
                     style={styles.editInput}
@@ -566,7 +685,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
                 <View style={styles.editField}>
                   <View style={styles.editLabelRow}>
                     <Flame size={18} color="#111214" strokeWidth={2} />
-                    <Text style={styles.editLabel}>{t('foodAnalysis.calories') as string}</Text>
+                    <Text style={styles.editLabel}>{t('foodAnalysis.calories') as string} (ккал)</Text>
                   </View>
                   <TextInput
                     style={styles.editInput}
@@ -622,9 +741,14 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
                 <TouchableOpacity
                   style={styles.saveEditButton}
                   onPress={handleSaveEdit}
+                  disabled={isAnalyzing}
                 >
                   <Pencil size={20} color="#FFFFFF" strokeWidth={2} style={styles.saveButtonIcon} />
-                  <Text style={styles.saveEditButtonText}>{t('foodAnalysis.save') as string}</Text>
+                  <Text style={styles.saveEditButtonText}>
+                    {isAnalyzing
+                      ? (t('foodAnalysis.analyzing') as string)
+                      : (t('foodAnalysis.save') as string)}
+                  </Text>
                 </TouchableOpacity>
               </>
             )}
@@ -646,7 +770,11 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       style={styles.containerGradient}
     >
       <View style={styles.container}>
-        {existingEntry && !isCheckingExisting && (
+        {isCheckingExisting ? (
+          <View style={styles.loadingBanner}>
+            <Text style={styles.loadingBannerText}>{t('foodAnalysis.checkingExisting') as string}</Text>
+          </View>
+        ) : existingEntry && (
           <View style={styles.existingBanner}>
             <Text style={styles.existingBannerTitle}>{t('foodAnalysis.existingBannerTitle') as string}</Text>
             <Text style={styles.existingBannerSubtitle}>
@@ -658,7 +786,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
         {/* Кнопка назад для ручного ввода (без изображения) */}
         {!imageUri && (
           <View style={styles.headerWithBack}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.backButtonManual}
               onPress={() => navigation.goBack()}
             >
@@ -668,14 +796,14 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             <View style={{ width: 40 }} />
           </View>
         )}
-        
-        <ScrollView 
+
+        <ScrollView
           style={styles.scrollView}
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
           {renderImageHeader()}
-          
+
         <View style={[styles.content, !imageUri && styles.contentWithoutImage]}>
           {renderMacronutrients()}
           {renderDetailedNutrition()}
@@ -1126,6 +1254,21 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  loadingBanner: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 14,
+    marginHorizontal: 20,
+    marginTop: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingBannerText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
   },
   skeletonContainer: {
     paddingHorizontal: 20,

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AuthInput from '../components/AuthInput';
 import BackButton from '../components/BackButton';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -199,6 +200,22 @@ const SignUpScreen = ({ navigation }: any) => {
                 </Text>
               </LinearGradient>
             </TouchableOpacity>
+
+            <View style={styles.dividerContainer}>
+              <View style={styles.divider} />
+              <Text style={styles.dividerText}>{t('login.or') || 'или'}</Text>
+              <View style={styles.divider} />
+            </View>
+
+            <GoogleSignInButton
+              title={t('signup.googleSignUp') as string || 'Зарегистрироваться через Google'}
+              onSuccess={() => {
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'Main' }],
+                });
+              }}
+            />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -217,7 +234,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingBottom: 24,
+    paddingBottom: 100,
     overflow: 'visible',
   },
   headerContainer: {
@@ -302,6 +319,38 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
+  },
+  dividerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 24,
+  },
+  divider: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#E5E7EB',
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    fontSize: 14,
+    color: COLORS.textLight,
+    fontWeight: '600',
+  },
+  signupContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  signupText: {
+    fontSize: 15,
+    color: COLORS.textLight,
+  },
+  signupLink: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginLeft: 6,
   },
   loginContainer: {
     flexDirection: 'row',

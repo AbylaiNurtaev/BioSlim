@@ -110,12 +110,6 @@ const SourceScreen = ({ navigation }) => {
             />
           ))}
         </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.infoText}>
-            {t('source.info')}
-          </Text>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

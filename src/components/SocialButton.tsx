@@ -72,12 +72,18 @@ export default function SocialButton({
   }
 
   // Google button
+  const googleAnimatedStyle = useAnimatedStyle(() => {
+    return {
+      opacity: withSpring(isPressed ? 0.8 : 1, { damping: 15 }),
+    };
+  });
+
   return (
     <AnimatedPressable
       onPress={onPress}
       onPressIn={() => setIsPressed(true)}
       onPressOut={() => setIsPressed(false)}
-      style={[styles.container, styles.googleContainer, animatedStyle]}
+      style={[styles.container, styles.googleContainer, googleAnimatedStyle]}
     >
       {icon && <Image source={icon} style={styles.icon} resizeMode="contain" />}
       <Text style={styles.googleText}>{title}</Text>
@@ -135,10 +141,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   googleText: {
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: '700',
     color: '#1f2937',
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
 });
 

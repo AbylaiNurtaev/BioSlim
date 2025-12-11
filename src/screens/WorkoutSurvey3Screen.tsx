@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Circle, G } from 'react-native-svg';
 import { COLORS } from '../constants/colors';
+import { useLanguage } from '../context/LanguageContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -17,6 +18,7 @@ const WorkoutSurvey3Screen = ({ navigation, route }: WorkoutSurvey3ScreenProps) 
   const [isDragging, setIsDragging] = useState(false);
   const dragAngle = useRef(-90); // угол по умолчанию для уровня 3
   const buttonAnimation = useRef(new Animated.Value(1)).current;
+  const { t } = useLanguage();
 
   // Конвертация уровня (1-5) в угол
   const levelToAngle = (level: number) => {
@@ -27,11 +29,11 @@ const WorkoutSurvey3Screen = ({ navigation, route }: WorkoutSurvey3ScreenProps) 
   };
 
   const levels = [
-    { value: 1, label: 'Новичок', description: 'Только начинаю' },
-    { value: 2, label: 'Начальный', description: 'Иногда тренируюсь' },
-    { value: 3, label: 'Средний', description: 'Регулярно тренируюсь' },
-    { value: 4, label: 'Продвинутый', description: 'Тренируюсь часто' },
-    { value: 5, label: 'Атлет', description: 'Профессиональный уровень' },
+    { value: 1, label: t('workoutSurvey.level.levels.1.label', 'Новичок'), description: t('workoutSurvey.level.levels.1.desc', 'Только начинаю') },
+    { value: 2, label: t('workoutSurvey.level.levels.2.label', 'Начальный'), description: t('workoutSurvey.level.levels.2.desc', 'Иногда тренируюсь') },
+    { value: 3, label: t('workoutSurvey.level.levels.3.label', 'Средний'), description: t('workoutSurvey.level.levels.3.desc', 'Регулярно тренируюсь') },
+    { value: 4, label: t('workoutSurvey.level.levels.4.label', 'Продвинутый'), description: t('workoutSurvey.level.levels.4.desc', 'Тренируюсь часто') },
+    { value: 5, label: t('workoutSurvey.level.levels.5.label', 'Атлет'), description: t('workoutSurvey.level.levels.5.desc', 'Профессиональный уровень') },
   ];
 
   const currentLevel = levels.find(l => l.value === fitnessLevel) || levels[2];
@@ -140,8 +142,8 @@ const WorkoutSurvey3Screen = ({ navigation, route }: WorkoutSurvey3ScreenProps) 
       </View>
 
       <View style={styles.content}>
-        <Text style={styles.title}>Какой у вас уровень физической подготовки?</Text>
-        <Text style={styles.helpText}>Перетащите для настройки</Text>
+        <Text style={styles.title}>{t('workoutSurvey.level.title', 'Какой у вас уровень физической подготовки?')}</Text>
+        <Text style={styles.helpText}>{t('workoutSurvey.level.subtitle', 'Перетащите для настройки')}</Text>
 
         {/* Дуговой слайдер */}
         <View 
@@ -226,7 +228,7 @@ const WorkoutSurvey3Screen = ({ navigation, route }: WorkoutSurvey3ScreenProps) 
           </View>
         </View>
 
-        <Text style={styles.description}>{currentLevel.description}</Text>
+          <Text style={styles.description}>{currentLevel.description}</Text>
       </View>
 
       {/* Кнопка Продолжить */}
@@ -242,7 +244,7 @@ const WorkoutSurvey3Screen = ({ navigation, route }: WorkoutSurvey3ScreenProps) 
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
           >
-            <Text style={styles.continueButtonText}>Продолжить</Text>
+            <Text style={styles.continueButtonText}>{t('workoutSurvey.common.continue', 'Продолжить')}</Text>
           </LinearGradient>
         </TouchableOpacity>
       </View>

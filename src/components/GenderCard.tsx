@@ -3,10 +3,7 @@ import { Pressable, View, Text, StyleSheet, Image, ImageSourcePropType } from 'r
 import Animated, {
   useAnimatedStyle,
   withSpring,
-  interpolate,
-  Extrapolate,
 } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -18,6 +15,7 @@ interface GenderCardProps {
   image: ImageSourcePropType;
   selected: boolean;
   onPress: () => void;
+  cardHeight?: number;
 }
 
 export default function GenderCard({
@@ -28,36 +26,28 @@ export default function GenderCard({
   image,
   selected,
   onPress,
+  cardHeight = 240,
 }: GenderCardProps) {
   const animatedStyle = useAnimatedStyle(() => {
     const scale = withSpring(selected ? 1 : 0.95, { damping: 15 });
-    const opacity = withSpring(selected ? 1 : 0.7, { damping: 15 });
 
     return {
       transform: [{ scale }],
-      opacity,
     };
   });
 
   return (
     <AnimatedPressable
       onPress={onPress}
-      style={[styles.container, animatedStyle]}
+      style={[styles.container, { height: cardHeight }, animatedStyle]}
       accessibilityRole="radio"
       accessibilityState={{ selected }}
     >
-      {/* Градиентный фон */}
-      <LinearGradient
-        colors={gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        style={styles.gradient}
-      />
+      {/* Изображение как фон */}
+      <Image source={image} style={styles.backgroundImage} resizeMode="cover" />
       
-      {/* Изображение */}
-      <View style={styles.imageContainer}>
-        <Image source={image} style={styles.image} resizeMode="contain" />
-      </View>
+      {/* Затемняющий overlay */}
+      <View style={styles.overlay} />
 
       {/* Контент */}
       <View style={styles.content}>
@@ -84,9 +74,8 @@ export default function GenderCard({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    height: 240,
     borderRadius: 32,
-    marginBottom: 20,
+    marginBottom: 16,
     overflow: 'hidden',
     position: 'relative',
     shadowColor: '#000',
@@ -95,52 +84,49 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
     elevation: 8,
   },
-  gradient: {
+  backgroundImage: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: 0,
     bottom: 0,
+    width: '100%',
+    height: '100%',
   },
-  imageContainer: {
+  overlay: {
     position: 'absolute',
-    right: -20,
-    top: 20,
-    bottom: 20,
-    width: '50%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  image: {
-    width: '120%',
-    height: '120%',
-    opacity: 0.3,
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    zIndex: 0,
   },
   content: {
     flex: 1,
-    padding: 28,
+    padding: 20,
     justifyContent: 'center',
     zIndex: 1,
   },
   emoji: {
-    fontSize: 48,
-    marginBottom: 12,
+    fontSize: 40,
+    marginBottom: 8,
   },
   title: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: '800',
     color: '#FFFFFF',
-    marginBottom: 6,
-    textShadowColor: 'rgba(0, 0, 0, 0.15)',
+    marginBottom: 4,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 4,
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '500',
     color: '#FFFFFF',
     opacity: 0.95,
-    textShadowColor: 'rgba(0, 0, 0, 0.1)',
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2,
   },

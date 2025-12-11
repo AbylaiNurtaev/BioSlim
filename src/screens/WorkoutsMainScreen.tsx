@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ImageBackground, Animated, Easing } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Activity, Calendar, Flame, TrendingUp } from 'lucide-react-native';
+import { Activity, Calendar, Flame, TrendingUp, Play, Edit3 } from 'lucide-react-native';
 import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 import { COLORS } from '../constants/colors';
 import { WEEKLY_WORKOUT_PLAN, WorkoutDay } from '../data/workoutPlan';
 import { GeneratedWorkout, apiService, WorkoutWeekResponse } from '../services/api';
@@ -12,61 +13,45 @@ import { useOnboarding } from '../context/OnboardingContext';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { capitalizeFirst } from '../utils/textFormatter';
 import { useLanguage } from '../context/LanguageContext';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { useFocusEffect } from '@react-navigation/native';
+import {
+  scaleWidth,
+  scaleHeight,
+  scaleFont,
+  scaleSize,
+  getAdaptivePadding,
+  getAdaptiveMargin,
+  getAdaptiveCardHeight,
+  getAdaptiveIconSize,
+  getAdaptiveFontSize,
+  getAdaptiveBorderRadius,
+  getAdaptiveGap,
+  isSmallScreen,
+  isLargeScreen,
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+} from '../utils/responsive';
 
 const WorkoutsMainScreen = ({ navigation }: any) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [workoutPlan, setWorkoutPlan] = useState({
     type: 'gym', // 'home', 'gym', 'outdoor'
     frequency: 4, // тренировок в неделю
     goal: 'Похудение',
   });
   const [workouts, setWorkouts] = useState<WorkoutDay[]>(WEEKLY_WORKOUT_PLAN);
+  const [completionRange, setCompletionRange] = useState<{ date: string; completed: boolean }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [shouldRedirect, setShouldRedirect] = useState(false);
   const { authToken, userProfile } = useOnboarding();
 
   const hasNavigatedRef = useRef(false);
 
-  // Проверяем флаг "нет программы" ПЕРЕД загрузкой - если есть, сразу на опрос
-  useEffect(() => {
-    const checkNoProgramFlag = async () => {
-      const noProgramFlag = await AsyncStorage.getItem('workout_no_program');
-      if (noProgramFlag === 'true') {
-        setShouldRedirect(true);
-        // Сразу перенаправляем на опрос, не показывая экран тренировок
-        const parentNavigator = navigation.getParent();
-        if (parentNavigator) {
-          parentNavigator.navigate('WorkoutSurvey1');
-        } else {
-          navigation.navigate('WorkoutSurvey1');
-        }
-        return;
-      }
-      setShouldRedirect(false);
-    };
-    
-    checkNoProgramFlag();
-  }, [navigation]);
-
-  // Загружаем тренировки: при первом заходе через API, дальше локально
+  // Загружаем тренировки:
+  // - если есть интернет и токен — ВСЕГДА пробуем сначала через API (чтобы не висел старый план)
+  // - локальный кэш используем только как резерв на случай ошибки сети/сервера
   useEffect(() => {
     const loadWorkouts = async () => {
       try {
-        // Проверяем флаг еще раз перед загрузкой
-        const noProgramFlag = await AsyncStorage.getItem('workout_no_program');
-        if (noProgramFlag === 'true') {
-          // Не загружаем тренировки, сразу на опрос
-          const parentNavigator = navigation.getParent();
-          if (parentNavigator) {
-            parentNavigator.navigate('WorkoutSurvey1');
-          } else {
-            navigation.navigate('WorkoutSurvey1');
-          }
-          return;
-        }
-        
         setIsLoading(true);
         
         if (!authToken) {
@@ -82,26 +67,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
           return;
         }
 
-        // Проверяем, есть ли локально сохраненные данные недели
-        const storedWeekData = await AsyncStorage.getItem('workout_week_data');
-        const storedWeekTimestamp = await AsyncStorage.getItem('workout_week_timestamp');
-        
-        // Если есть локальные данные и они свежие (менее 24 часов), используем их
-        if (storedWeekData && storedWeekTimestamp) {
-          const timestamp = parseInt(storedWeekTimestamp, 10);
-          const now = Date.now();
-          const hoursDiff = (now - timestamp) / (1000 * 60 * 60);
-          
-          if (hoursDiff < 24) {
-            // Используем локальные данные
-            const parsed = JSON.parse(storedWeekData);
-            setWorkouts(parsed);
-            setIsLoading(false);
-            return;
-          }
-        }
-
-        // Первый заход или данные устарели - загружаем через API
+        // Всегда пробуем сначала получить актуальные данные недели с сервера
         const today = new Date();
         const monthString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
         
@@ -113,12 +79,19 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
           const convertedWorkouts: WorkoutDay[] = response.data.workouts.map((workout) => {
             const workoutDate = new Date(workout.date);
             const dayName = getDayName(workoutDate.getDay());
+
+          // Если бэк вернул duration в минутах — используем его, иначе считаем по количеству упражнений
+          const hasApiDuration = (workout as any).duration !== undefined && (workout as any).duration !== null;
+          const durationString = hasApiDuration
+            ? `${(workout as any).duration} ${t('workouts.main.minutes')}`
+            : calculateDuration(workout.exercises || []);
+
             return {
               id: `workout-${workout.date}`,
               day: dayName,
               label: workout.workoutTitle,
               focus: workout.focus,
-              duration: calculateDuration(workout.exercises || []),
+            duration: durationString,
               intensity: mapLevelToIntensity(workout.level),
               calories: estimateCalories((workout.exercises || []).length, workout.level),
               exercises: workout.exercises && Array.isArray(workout.exercises) ? workout.exercises.map((ex) => ({
@@ -130,7 +103,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
                 rest: '60 сек',
                 equipment: ex.equipment ? capitalizeFirst(ex.equipment) : '',
                 tips: [],
-                video: ex.video, // Сохраняем URL видео из API
+              video: (ex as any).video || (ex as any).videoUrl || (ex as any).video_url || '',
                 exerciseId: ex.id, // Сохраняем оригинальный числовой ID для API
               })) : [],
               isRest: false,
@@ -143,15 +116,23 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
           
           setWorkouts(convertedWorkouts);
         } else {
-          // План тренировок не найден (success: false или data: null) - сохраняем флаг и отправляем на опросник
-          console.log('Workout plan not found, redirecting to survey');
+          // План тренировок не найден (success: false или data пустая)
+          console.log('Workout plan not found or empty on server, redirecting to survey');
           
-          // Сохраняем флаг, что у пользователя нет программы
+          // Чистим локальный кэш плана, чтобы не висела старая неделя
+          try {
+            await AsyncStorage.removeItem('workout_week_data');
+            await AsyncStorage.removeItem('workout_week_timestamp');
+          } catch (e) {
+            console.error('Failed to clear cached workout week when no plan on server:', e);
+          }
+          
+          // Сохраняем флаг, что у пользователя нет активной программы
           await AsyncStorage.setItem('workout_no_program', 'true');
           
           setIsLoading(false);
           
-          // Сразу отправляем на опросник, не показывая экран
+          // Сразу отправляем на опросник, не показывая старый план
             const parentNavigator = navigation.getParent();
             if (parentNavigator) {
               parentNavigator.navigate('WorkoutSurvey1');
@@ -162,7 +143,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
         }
       } catch (error) {
         console.error('Error loading workouts:', error);
-        // В случае ошибки используем локальные данные
+        // В случае ошибки сети/сервера пытаемся показать последний сохраненный план
         const storedWeekData = await AsyncStorage.getItem('workout_week_data');
         if (storedWeekData) {
           const parsed = JSON.parse(storedWeekData);
@@ -178,31 +159,36 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
     loadWorkouts();
   }, [authToken]);
 
-  // Проверяем флаг при каждом фокусе экрана (для повторных заходов)
+  // Обновляем данные при каждом фокусе экрана (для повторных заходов)
   useEffect(() => {
-    const checkNoProgramOnFocus = async () => {
-      const noProgramFlag = await AsyncStorage.getItem('workout_no_program');
-      if (noProgramFlag === 'true') {
-        setShouldRedirect(true);
-        // Сразу перенаправляем на опрос
-        const parentNavigator = navigation.getParent();
-        if (parentNavigator) {
-          parentNavigator.navigate('WorkoutSurvey1');
-        } else {
-          navigation.navigate('WorkoutSurvey1');
-        }
-      } else {
-        setShouldRedirect(false);
-      }
-    };
-
-    const unsubscribe = navigation.addListener('focus', checkNoProgramOnFocus);
-    
-    // Проверяем сразу при монтировании
-    checkNoProgramOnFocus();
+    const unsubscribe = navigation.addListener('focus', () => {
+      // Просто перезагружаем тренировки при каждом заходе на экран
+      // loadWorkouts сам проверит, есть ли план на сервере
+    });
 
     return unsubscribe;
   }, [navigation]);
+
+  useEffect(() => {
+    const loadCompletionRange = async () => {
+      if (!authToken) {
+        setCompletionRange([]);
+        return;
+      }
+      try {
+        const res = await apiService.getWorkoutCompletionRange(authToken);
+        if (res.success && res.data) {
+          setCompletionRange(res.data);
+        } else {
+          setCompletionRange([]);
+        }
+      } catch (e) {
+        console.error('Failed to load workout completion range:', e);
+        setCompletionRange([]);
+      }
+    };
+    loadCompletionRange();
+  }, [authToken]);
 
   // Вспомогательные функции
   const getDayName = (dayIndex: number): string => {
@@ -251,43 +237,32 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
   // Создаем массив из 7 дней недели
   const [completedDates, setCompletedDates] = useState<string[]>([]);
 
-  const weekDays = dayNames.map((dayName, index) => {
-    // Ищем тренировку для этого дня
-    const workout = workouts.find(w => {
-      const workoutDate = new Date(w.id.replace('workout-', ''));
-      const workoutDayOfWeek = workoutDate.getDay();
+  // weekDays строим строго по датам, которые вернул бэкенд (workout.date),
+  // без пересчёта по дням недели и без хардкода
+  const weekDays = workouts.map((workout) => {
+    const dateString = workout.id.replace('workout-', '');
+    const workoutDate = new Date(dateString);
+    const workoutDayOfWeek = workoutDate.getDay(); // 0 (вс) - 6 (сб)
       const workoutDayIndex = workoutDayOfWeek === 0 ? 6 : workoutDayOfWeek - 1;
-      return workoutDayIndex === index;
-    });
+    const isCompletedForDate = completedDates.includes(dateString);
 
-    // Если есть тренировка для этого дня
-    if (workout) {
-      const dateString = workout.id.replace('workout-', '');
-      const isCompletedForDate = completedDates.includes(dateString);
       return {
         id: workout.id,
-        day: dayNamesShort[index],
+      day: dayNamesShort[workoutDayIndex],
         name: workout.label,
         isRest: workout.isRest || false,
-        completed: isCompletedForDate,
-        isToday: index === todayDayIndex,
-        date: dateString,
-      };
-    }
-
-    // Если нет тренировки - это день отдыха
-    return {
-      id: `rest-${index}`,
-      day: dayNamesShort[index],
-      name: 'Отдых',
-      isRest: true,
-      completed: false,
-      isToday: index === todayDayIndex,
-      date: null,
+      completed: isCompletedForDate,
+      isToday: workoutDayIndex === todayDayIndex,
+      date: dateString,
     };
   });
 
   const activeWorkoutsCount = workouts.filter((w) => !w.isRest).length;
+  const allWorkoutsCompleted =
+    activeWorkoutsCount > 0 &&
+    workouts
+      .filter((w) => !w.isRest)
+      .every((w) => completedDates.includes(w.id.replace('workout-', '')));
 
   useEffect(() => {
     const syncPlanMeta = async () => {
@@ -331,63 +306,268 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
     return unsubscribe;
   }, [navigation]);
 
+  // Загружаем диапазон завершений для графика
+  const loadCompletionRange = useCallback(async () => {
+    if (!authToken) {
+      setCompletionRange([]);
+      return;
+    }
+    try {
+      const today = new Date();
+      const start = new Date(today.getFullYear(), today.getMonth(), 1);
+      const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      const startStr = start.toISOString().slice(0, 10);
+      const endStr = end.toISOString().slice(0, 10);
+
+      const res = await apiService.getWorkoutCompletionRange(authToken, startStr, endStr);
+      console.log('📈 completionRange API response:', JSON.stringify(res, null, 2));
+
+      if (res.success && Array.isArray(res.data)) {
+        const normalized = res.data
+          .map((item) => {
+            const date = item?.date || (item as any)?.workoutDate || (item as any)?.day;
+            if (!date) return null;
+
+            const completedRaw =
+              typeof item?.completed === 'boolean'
+                ? item.completed
+                : (item as any)?.workoutsCompleted ??
+                  (item as any)?.completedCount ??
+                  (item as any)?.count ??
+                  (item as any)?.total ??
+                  0;
+
+            return {
+              date,
+              completed: Boolean(completedRaw && Number(completedRaw) > 0),
+            };
+          })
+          .filter(Boolean) as { date: string; completed: boolean }[];
+
+        const fallbackFromLocal =
+          normalized.length === 0 && completedDates.length > 0
+            ? completedDates.map((d) => ({ date: d, completed: true }))
+            : [];
+
+        const merged = normalized.length > 0 ? normalized : fallbackFromLocal;
+
+        merged.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+        console.log('📊 completionRange normalized:', merged);
+        setCompletionRange(merged);
+      } else {
+        if (completedDates.length > 0) {
+          const fallback = completedDates
+            .map((d) => ({ date: d, completed: true }))
+            .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+          console.log('📊 completionRange fallback (local completedDates):', fallback);
+          setCompletionRange(fallback);
+        } else {
+          setCompletionRange([]);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load workout completion range:', e);
+      if (completedDates.length > 0) {
+        const fallback = completedDates
+          .map((d) => ({ date: d, completed: true }))
+          .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        console.log('📊 completionRange fallback after error:', fallback);
+        setCompletionRange(fallback);
+      } else {
+        setCompletionRange([]);
+      }
+    }
+  }, [authToken, completedDates]);
+
+  useEffect(() => {
+    loadCompletionRange();
+  }, [loadCompletionRange]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadCompletionRange();
+    }, [loadCompletionRange])
+  );
+
+  // Прогресс по завершённым тренировкам
+  const completedCount = completionRange.filter((c) => c.completed).length;
+  const targetWeekly = workoutPlan.frequency || activeWorkoutsCount || 3;
+  const progressValue = targetWeekly > 0 ? Math.min(completedCount / targetWeekly, 1) : 0;
+
+  const progressAnim = useRef(new Animated.Value(0)).current;
+
+  useFocusEffect(
+    useCallback(() => {
+      Animated.timing(progressAnim, {
+        toValue: progressValue,
+        duration: 800,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    }, [progressValue, progressAnim])
+  );
+
+
+  // Форматируем дату тренировки в человекочитаемый вид (например, "12 декабря")
+  const formatWorkoutDate = (dateString: string | null): string => {
+    if (!dateString) return '';
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return '';
+
+    const months = [
+      'января',
+      'февраля',
+      'марта',
+      'апреля',
+      'мая',
+      'июня',
+      'июля',
+      'августа',
+      'сентября',
+      'октября',
+      'ноября',
+      'декабря',
+    ];
+
+    const day = date.getDate();
+    const month = months[date.getMonth()] || '';
+    return `${day} ${month}`;
+  };
+
+  // Выбираем фон для фокуса тренировки
+  const getFocusBackground = (focus?: string) => {
+    if (!focus) return null;
+    const lower = focus.toLowerCase();
+
+    const men = {
+      chest: require('../../assets/gym_men/breasts.png'),
+      back: require('../../assets/gym_men/back.png'),
+      shoulders: require('../../assets/gym_men/shoulders.png'),
+      legs: require('../../assets/gym_men/legs.png'),
+      arms: require('../../assets/gym_men/hands.png'),
+      abs: require('../../assets/gym_men/abs.png'),
+    };
+
+    const women = {
+      back: require('../../assets/gym_women/back-bg.jpg'),
+      shoulders: require('../../assets/gym_women/shoulder-bg.jpg'),
+      legs: require('../../assets/gym_women/legs-bg.jpg'),
+      arms: require('../../assets/gym_women/hands-bg.png'),
+      glutes: require('../../assets/gym_women/popa-bg.png'),
+      abs: require('../../assets/gym_women/abs-bg.png'),
+    };
+
+    const set = isFemale ? women : men;
+
+    if (lower.includes('груд') || lower.includes('chest')) {
+      return (set as any).chest || men.chest;
+    }
+    if (lower.includes('спина') || lower.includes('back')) {
+      return set.back;
+    }
+    if (lower.includes('плеч') || lower.includes('shoulder')) {
+      return set.shoulders || set.back;
+    }
+    if (lower.includes('ног') || lower.includes('legs') || lower.includes('lower')) {
+      return set.legs;
+    }
+    if (lower.includes('рук') || lower.includes('arms')) {
+      return set.arms;
+    }
+    if (lower.includes('ягод') || lower.includes('glute')) {
+      return (set as any).glutes || set.legs;
+    }
+    if (lower.includes('пресс') || lower.includes('abs') || lower.includes('core')) {
+      return set.abs;
+    }
+
+    return set.abs || men.abs;
+  };
+
+  // Локализуем название фокуса (arms, legs, back и т.д.) под язык пользователя
+  const getLocalizedFocusLabel = (focus?: string): string => {
+    if (!focus) return '';
+    const key = focus.toLowerCase();
+
+    const mapRu: Record<string, string> = {
+      arms: 'Руки',
+      legs: 'Ноги',
+      back: 'Спина',
+      chest: 'Грудь',
+      shoulders: 'Плечи',
+      abs: 'Пресс',
+      core: 'Кор',
+      full_body: 'Все тело',
+    };
+
+    const mapEn: Record<string, string> = {
+      arms: 'Arms',
+      legs: 'Legs',
+      back: 'Back',
+      chest: 'Chest',
+      shoulders: 'Shoulders',
+      abs: 'Abs',
+      core: 'Core',
+      full_body: 'Full body',
+    };
+
+    const mapKz: Record<string, string> = {
+      arms: 'Қолдар',
+      legs: 'Аяқтар',
+      back: 'Арқа',
+      chest: 'Кеуде',
+      shoulders: 'Иықтар',
+      abs: 'Пресс',
+      core: 'Ядро',
+      full_body: 'Толық дене',
+    };
+
+    const dict =
+      language === 'ru' ? mapRu :
+      language === 'kz' ? mapKz :
+      mapEn;
+
+    return dict[key] || capitalizeFirst(focus);
+  };
 
   const renderWeekPlan = () => (
     <View style={styles.card}>
-      <View style={styles.weekPlanHeader}>
-        <View style={styles.weekPlanHeaderLeft}>
-          <View style={styles.calendarIconContainer}>
-            <Calendar size={22} color="#2563EB" strokeWidth={2.5} />
-          </View>
-          <Text style={styles.cardTitle}>Расписание на неделю</Text>
-        </View>
-      </View>
-      
-      {/* Кнопка изменения программы */}
-      <TouchableOpacity 
-        style={styles.changeProgramButton}
-        onPress={() => {
-          const parentNavigator = navigation.getParent();
-          if (parentNavigator) {
-            parentNavigator.navigate('WorkoutSurvey1');
-          } else {
-            navigation.navigate('WorkoutSurvey1');
-          }
-        }}
-        activeOpacity={0.8}
-      >
-        <LinearGradient
-          colors={['#F97316', '#FB923C']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.changeProgramButtonGradient}
+          <View style={styles.weekPlanHeader}>
+            <View style={styles.weekPlanHeaderLeft}>
+              <Text style={styles.cardTitle}>Расписание на неделю</Text>
+            </View>
+        <TouchableOpacity 
+          style={styles.editIconButton}
+          onPress={() => {
+            const parentNavigator = navigation.getParent();
+            if (parentNavigator) {
+              parentNavigator.navigate('WorkoutSurvey1');
+            } else {
+              navigation.navigate('WorkoutSurvey1');
+            }
+          }}
+          activeOpacity={0.8}
         >
-          <Text style={styles.changeProgramButtonText}>Изменить программу</Text>
-        </LinearGradient>
-      </TouchableOpacity>
+          <Edit3 size={20} color="#111827" strokeWidth={2.2} />
+        </TouchableOpacity>
+    </View>
       
       <View style={styles.weekDaysContainer}>
         {weekDays.map((item, index) => {
           const workout = workouts.find(w => w.id === item.id);
           const isLast = index === weekDays.length - 1;
+          const focusBackground = workout ? getFocusBackground(workout.focus) : null;
           
-          return (
-        <TouchableOpacity
-          key={index}
+          const content = (
+            <View
           style={[
             styles.dayItem,
-            item.isToday && !item.completed && styles.dayItemToday,
-            item.isToday && item.completed && styles.dayItemTodayCompleted,
+                item.isToday && !item.completed && styles.dayItemToday,
+                item.isToday && item.completed && styles.dayItemTodayCompleted,
             item.isRest && styles.dayItemRest,
-            isLast && styles.dayItemLast,
+                isLast && styles.dayItemLast,
           ]}
-          disabled={item.isRest}
-          onPress={() => {
-            if (!item.isRest) {
-              navigation.navigate('WorkoutDetail', { workoutId: item.id });
-            }
-          }}
-              activeOpacity={0.7}
         >
           <View style={styles.dayLeft}>
             <View style={[
@@ -406,6 +586,12 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
               )}
             </View>
             <View style={styles.dayInfo}>
+                  {/* Фокус в виде маленького бейджа сверху, наподобие "Aerobics" */}
+                  {!item.isRest && workout?.focus && (
+                    <View style={styles.dayFocusBadge}>
+                      <Text style={styles.dayFocusText}>{getLocalizedFocusLabel(workout.focus)}</Text>
+                    </View>
+                  )}
                   <Text 
                     style={[
                 styles.dayName,
@@ -421,9 +607,9 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
                       <View style={styles.dayDurationBadge}>
                         <Text style={styles.dayDuration}>{workout.duration}</Text>
                       </View>
-                      {workout.intensity && (
-                        <View style={[styles.dayIntensityBadge, workout.intensity === 'высокая' ? styles.dayIntensityHigh : workout.intensity === 'средняя' ? styles.dayIntensityMedium : styles.dayIntensityLow]}>
-                          <Text style={styles.dayIntensityText}>{workout.intensity}</Text>
+                      {item.date && (
+                        <View style={styles.dayDateBadge}>
+                          <Text style={styles.dayDateText}>{formatWorkoutDate(item.date)}</Text>
                         </View>
                       )}
                     </View>
@@ -431,94 +617,151 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
             </View>
           </View>
           {!item.isRest && (
-                <View style={styles.chevronContainer}>
-                  <View style={styles.chevronCircle}>
-            <Text style={styles.chevron}>›</Text>
+                <View style={styles.playButtonContainer}>
+                  <LinearGradient
+                    colors={['#F97316', '#FB923C']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.playButtonGradient}
+                  >
+                    <Play size={20} color="#FFFFFF" strokeWidth={2.5} />
+                  </LinearGradient>
                   </View>
+              )}
                 </View>
+          );
+
+          return (
+            <TouchableOpacity
+              key={index}
+              disabled={item.isRest}
+              onPress={() => {
+                if (!item.isRest) {
+                  navigation.navigate('WorkoutDetail', { workoutId: item.id, workoutDate: item.date });
+                }
+              }}
+              activeOpacity={0.85}
+            >
+              {focusBackground && !item.isRest ? (
+                <ImageBackground
+                  source={focusBackground}
+                  style={styles.dayBackground}
+                  imageStyle={styles.dayBackgroundImage}
+                >
+                  <View style={styles.dayBackgroundOverlay} />
+                  {content}
+                </ImageBackground>
+              ) : (
+                content
           )}
         </TouchableOpacity>
           );
         })}
       </View>
+
+      {allWorkoutsCompleted && (
+        <TouchableOpacity
+          style={styles.tryOtherButton}
+          activeOpacity={0.9}
+          onPress={() => {
+            const parentNavigator = navigation.getParent();
+            if (parentNavigator) {
+              parentNavigator.navigate('WorkoutSurvey1');
+            } else {
+              navigation.navigate('WorkoutSurvey1');
+            }
+          }}
+        >
+          <LinearGradient
+            colors={['#111827', '#020617']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.tryOtherButtonGradient}
+          >
+            <Text style={styles.tryOtherButtonText}>Попробовать другие тренировки</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      )}
     </View>
   );
 
-  // Простой график для статистики
-  const renderChart = () => {
-    const chartWidth = SCREEN_WIDTH - 88; // ширина минус отступы
-    const chartHeight = 120;
-    const padding = 20;
-    const graphWidth = chartWidth - padding * 2;
-    const graphHeight = chartHeight - padding * 2;
-    
-    // Примерные данные для графика (7 дней недели)
-    const data = [12, 15, 8, 20, 18, 14, 16];
-    const maxValue = Math.max(...data);
-    const points = data.map((value, index) => {
-      const x = padding + (index / (data.length - 1)) * graphWidth;
-      const y = padding + graphHeight - (value / maxValue) * graphHeight;
-      return { x, y, value };
+  // Акцентные цвета по полу
+  const isFemale =
+    userProfile?.gender &&
+    (userProfile.gender.toLowerCase().includes('жен') || userProfile.gender.toLowerCase() === 'female');
+  const accentColor = isFemale ? '#F472B6' : '#F97316';
+  const accentGradient = isFemale
+    ? ['rgba(244,114,182,0.16)', 'rgba(244,114,182,0.08)']
+    : ['rgba(249,115,22,0.16)', 'rgba(249,115,22,0.08)'];
+  const accentSoftBg = isFemale ? 'rgba(244,114,182,0.12)' : 'rgba(249,115,22,0.12)';
+  const accentSoftBorder = isFemale ? 'rgba(244,114,182,0.35)' : 'rgba(249,115,22,0.35)';
+
+  // Топовые фокусы недели по количеству тренировок
+  const focusCounts = workouts
+    .filter((w) => !w.isRest && w.focus)
+    .reduce((acc, workout) => {
+      const key = (workout.focus || '').toLowerCase();
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+
+  const focusKeysSorted = Object.entries(focusCounts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([key]) => key);
+
+  const focusBadges = (focusKeysSorted.length > 0 ? focusKeysSorted : ['full_body'])
+    .slice(0, 3)
+    .map(getLocalizedFocusLabel);
+
+  // Круговой прогресс для статистики
+  const renderChart = (customSize?: number) => {
+    const size = customSize ?? scaleWidth(190);
+    const stroke = 16;
+    const radius = (size - stroke) / 2;
+    const circumference = 2 * Math.PI * radius;
+    const animatedStroke = progressAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [circumference, 0],
     });
-    
-    // Создаем path для линии графика
-    const pathData = points.map((point, index) => {
-      return `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`;
-    }).join(' ');
-    
+
     return (
-      <View style={styles.chartContainer}>
-        <Svg width={chartWidth} height={chartHeight} style={styles.chart}>
-          {/* Сетка */}
-          {[0, 1, 2, 3].map((i) => {
-            const y = padding + (i / 3) * graphHeight;
-            return (
-              <Line
-                key={`grid-${i}`}
-                x1={padding}
-                y1={y}
-                x2={padding + graphWidth}
-                y2={y}
-                stroke="#F0F0F0"
-                strokeWidth={1}
-                strokeDasharray="4 4"
-              />
-            );
-          })}
-          
-          {/* Линия графика */}
-          <Path
-            d={pathData}
-            fill="none"
-            stroke={COLORS.primary}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          
-          {/* Точки на графике */}
-          {points.map((point, index) => (
-            <Circle
-              key={`point-${index}`}
-              cx={point.x}
-              cy={point.y}
-              r={4}
-              fill={COLORS.primary}
-            />
-          ))}
-          
-          {/* Область под графиком (градиент) */}
+      <View style={styles.circleWrapper}>
+        <Svg width={size} height={size}>
           <Defs>
-            <SvgLinearGradient id="chartGradient" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop offset="0%" stopColor="#F97316" stopOpacity="0.3" />
-              <Stop offset="100%" stopColor="#F97316" stopOpacity="0" />
+            <SvgLinearGradient id="circleGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+              <Stop offset="0%" stopColor={accentColor} stopOpacity="0.9" />
+              <Stop offset="100%" stopColor={accentColor} stopOpacity="0.7" />
             </SvgLinearGradient>
           </Defs>
-          <Path
-            d={`${pathData} L ${points[points.length - 1].x} ${padding + graphHeight} L ${padding} ${padding + graphHeight} Z`}
-            fill="url(#chartGradient)"
+          <Circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="#E5E7EB"
+            strokeWidth={stroke}
+            fill="none"
+          />
+          <AnimatedCircle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="url(#circleGradient)"
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={animatedStroke}
+            fill="none"
+            rotation="-90"
+            originX={size / 2}
+            originY={size / 2}
           />
         </Svg>
+        <View style={styles.circleCenter}>
+          <Text style={[styles.circleValue, { color: accentColor }]}>
+            {completedCount}/{targetWeekly || '?'}
+          </Text>
+          <Text style={styles.circleLabel}>{t('workouts.main.completed') || 'Выполнено'}</Text>
+        </View>
       </View>
     );
   };
@@ -534,67 +777,46 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       <View style={styles.statsHeader}>
         <View style={styles.statsHeaderLeft}>
           <View style={styles.statsIconContainer}>
-            <TrendingUp size={22} color="#F97316" strokeWidth={2.5} />
+            <TrendingUp size={22} color={accentColor} strokeWidth={2.5} />
           </View>
           <Text style={styles.statsCardTitle}>
             {t('workouts.main.statsTitle') as string}
           </Text>
         </View>
       </View>
-      
-      {/* График */}
-      {renderChart()}
-      
-      {/* Статистические метрики */}
-      <View style={styles.statsGrid}>
-        <View style={styles.statCard}>
-          <LinearGradient
-            colors={['rgba(249, 115, 22, 0.15)', 'rgba(249, 115, 22, 0.08)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.statIconContainer}
-          >
-            <Activity size={22} color="#F97316" strokeWidth={2.5} />
-          </LinearGradient>
-          <Text style={[styles.statValue, { color: '#F97316' }]}>
-            {displayedFrequency}
-          </Text>
-          <Text style={styles.statLabel} numberOfLines={1}>
-            {t('workouts.main.frequencyLabel') as string}
-          </Text>
-          <Text style={styles.statSubtext} numberOfLines={1}>
-            {t('workouts.main.frequencySubtext') as string}
-          </Text>
-        </View>
-        
-        <View style={styles.statCard}>
-          <LinearGradient
-            colors={['rgba(37, 99, 235, 0.15)', 'rgba(37, 99, 235, 0.08)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.statIconContainer}
-          >
-            <TrendingUp size={22} color="#2563EB" strokeWidth={2.5} />
-          </LinearGradient>
-          <Text style={[styles.statValue, { color: '#2563EB' }]} numberOfLines={1}>
-            {capitalizeFirst(displayedGoal)}
-          </Text>
-          <Text style={styles.statLabel}>
-            {t('workouts.main.goalLabel') as string}
-          </Text>
-          <Text style={styles.statSubtext}>
-            {t('workouts.main.goalSubtext') as string}
-          </Text>
+
+      <View style={styles.statsContentRow}>
+        <View style={styles.statsProgress}>{renderChart(scaleWidth(170))}</View>
+
+        <View style={styles.statsInfo}>
+          <View style={[styles.infoBlock, { backgroundColor: accentSoftBg, borderColor: accentSoftBorder }]}>
+            <Text style={styles.infoLabel}>Тренировок в неделю</Text>
+            <Text style={[styles.infoValue, { color: accentColor }]}>{displayedFrequency}</Text>
+            <Text style={styles.infoSubtext}>Держим стабильный ритм</Text>
+          </View>
+
+          <View style={[styles.infoBlock, styles.infoBlockSecondary]}>
+            <Text style={styles.infoLabel}>Фокус на мышцы</Text>
+            <View style={styles.focusChipsRow}>
+              {focusBadges.map((label) => (
+                <View
+                  key={label}
+                  style={[
+                    styles.focusChip,
+                    { backgroundColor: accentSoftBg, borderColor: accentSoftBorder },
+                  ]}
+                >
+                  <View style={[styles.focusDot, { backgroundColor: accentColor }]} />
+                  <Text style={styles.focusChipText}>{label}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={styles.infoSubtext}>Балансируем нагрузку по неделе</Text>
+          </View>
         </View>
       </View>
     </View>
   );
-
-
-  // Если нужно перенаправить на опрос, не показываем экран
-  if (shouldRedirect) {
-    return null; // Не показываем ничего, идет перенаправление
-  }
 
   if (isLoading) {
     return (
@@ -614,11 +836,11 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
               {[1, 2].map((i) => (
                 <View key={i} style={{ flex: 1, alignItems: 'center' }}>
-                  <SkeletonLoader width={40} height={40} borderRadius={20} style={{ marginBottom: 8 }} />
-                  <SkeletonLoader width={50} height={24} borderRadius={8} style={{ marginBottom: 4 }} />
+                <SkeletonLoader width={40} height={40} borderRadius={20} style={{ marginBottom: 8 }} />
+                <SkeletonLoader width={50} height={24} borderRadius={8} style={{ marginBottom: 4 }} />
                   <SkeletonLoader width="60%" height={14} borderRadius={6} style={{ marginBottom: 2 }} />
                   <SkeletonLoader width="70%" height={12} borderRadius={6} />
-                </View>
+              </View>
               ))}
             </View>
           </View>
@@ -660,6 +882,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView 
         style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
@@ -683,34 +906,44 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  scrollContent: {
+    paddingBottom: scaleHeight(40),
+    paddingHorizontal: scaleWidth(8),
+  },
   header: {
-    paddingHorizontal: 24,
-    paddingTop: 20,
-    paddingBottom: 16,
+    paddingHorizontal: getAdaptivePadding(),
+    paddingTop: scaleHeight(20),
+    paddingBottom: scaleHeight(16),
   },
   pageTitle: {
-    fontSize: 32,
+    fontSize: scaleFont(32),
     fontWeight: '800',
     color: COLORS.text,
+  },
+  editIconButton: {
+    width: getAdaptiveIconSize(36),
+    height: getAdaptiveIconSize(36),
+    borderRadius: getAdaptiveIconSize(18),
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.35)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: scaleHeight(2) },
+    shadowOpacity: 0.08,
+    shadowRadius: scaleSize(6),
   },
   weekPlanHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: scaleHeight(16),
   },
   weekPlanHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  calendarIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(37, 99, 235, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    gap: scaleSize(10),
   },
   programInfoContainer: {
     marginBottom: 20,
@@ -719,130 +952,130 @@ const styles = StyleSheet.create({
   programInfoCards: {
     flexDirection: 'row',
     gap: 12,
+    width: '100%',
   },
   programInfoCard: {
     flex: 1,
-    borderRadius: 18,
+    borderRadius: getAdaptiveBorderRadius(18),
     overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: 'rgba(249, 115, 22, 0.15)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 2,
+    minWidth: '48%',
   },
   programInfoCardGradient: {
-    padding: 16,
-    minHeight: 90,
+    padding: getAdaptivePadding(),
+    minHeight: getAdaptiveCardHeight(90),
     justifyContent: 'center',
+    width: '100%',
   },
   programInfoCardContent: {
     alignItems: 'center',
     justifyContent: 'center',
+    width: '100%',
   },
   programInfoNumber: {
-    fontSize: 28,
+    fontSize: getAdaptiveFontSize(28),
     fontWeight: '900',
     color: '#F97316',
-    marginBottom: 4,
+    marginBottom: scaleHeight(4),
     letterSpacing: -0.5,
   },
   programInfoNumberBlue: {
     color: '#2563EB',
-    fontSize: 18,
+    fontSize: getAdaptiveFontSize(18),
   },
   programInfoText: {
-    fontSize: 12,
+    fontSize: getAdaptiveFontSize(12),
     color: COLORS.textLight,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: getAdaptiveFontSize(16),
     fontWeight: '600',
   },
   changeProgramButton: {
-    borderRadius: 16,
-    overflow: 'hidden',
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 6,
+    borderRadius: getAdaptiveBorderRadius(16),
   },
   changeProgramButtonGradient: {
-    paddingVertical: 16,
-    paddingHorizontal: 20,
+    paddingVertical: scaleHeight(16),
+    paddingHorizontal: scaleWidth(20),
     alignItems: 'center',
     justifyContent: 'center',
   },
   changeProgramButtonText: {
-    fontSize: 15,
+    fontSize: getAdaptiveFontSize(15),
     fontWeight: '800',
     color: '#FFFFFF',
     letterSpacing: 0.5,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 18,
-    marginHorizontal: 24,
-    marginBottom: 16,
+    borderRadius: scaleSize(24),
+    padding: scaleSize(18),
+    marginHorizontal: 0,
+    marginBottom: scaleHeight(16),
     borderWidth: 1,
-    borderColor: 'rgba(65,77,84,0.08)',
+    borderColor: 'rgba(249,250,251,0.18)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
+    shadowOffset: { width: 0, height: scaleHeight(8) },
     shadowOpacity: 0.06,
-    shadowRadius: 16,
+    shadowRadius: scaleSize(16),
     elevation: 3,
+    width: '100%',
+    alignSelf: 'stretch',
   },
   cardTitle: {
-    fontSize: 20,
+    fontSize: scaleFont(20),
     fontWeight: '800',
     color: COLORS.text,
     letterSpacing: -0.3,
   },
   weekDaysContainer: {
-    gap: 0,
+    gap: scaleHeight(16),
+    width: '100%',
   },
   dayItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 18,
-    paddingHorizontal: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(65,77,84,0.06)',
-    minHeight: 80,
+    paddingVertical: scaleHeight(26),
+    paddingHorizontal: scaleWidth(12),
+    minHeight: getAdaptiveCardHeight(130),
+    width: '100%',
   },
   dayItemToday: {
     backgroundColor: 'rgba(249, 115, 22, 0.1)',
-    marginHorizontal: -18,
-    paddingHorizontal: 18,
-    borderRadius: 18,
+    marginHorizontal: 0,
+    paddingHorizontal: scaleWidth(18),
+    borderRadius: scaleSize(18),
     borderBottomWidth: 0,
-    borderLeftWidth: 4,
+    borderLeftWidth: scaleWidth(4),
     borderLeftColor: '#F97316',
-    marginBottom: 8,
-    marginTop: 8,
+    // marginBottom: scaleHeight(8),
+    // marginTop: scaleHeight(8),
     shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.1,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 3,
   },
   dayItemTodayCompleted: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    marginHorizontal: -18,
-    paddingHorizontal: 18,
-    borderRadius: 18,
+    // marginHorizontal: scaleWidth(-18),
+    paddingHorizontal: scaleWidth(18),
+    borderRadius: scaleSize(18),
     borderBottomWidth: 0,
-    borderLeftWidth: 4,
+    borderLeftWidth: scaleWidth(4),
     borderLeftColor: '#10B981',
-    marginBottom: 8,
-    marginTop: 8,
+    // marginBottom: scaleHeight(8),
+    // marginTop: scaleHeight(8),
     shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: scaleHeight(4) },
     shadowOpacity: 0.35,
-    shadowRadius: 10,
+    shadowRadius: scaleSize(10),
     elevation: 6,
   },
   dayItemRest: {
@@ -857,15 +1090,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   dayCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: 'rgba(37, 99, 235, 0.1)',
+    width: getAdaptiveIconSize(56),
+    height: getAdaptiveIconSize(56),
+    borderRadius: getAdaptiveIconSize(28),
+    backgroundColor: 'rgba(15, 23, 42, 0.06)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 16,
-    borderWidth: 2.5,
-    borderColor: 'rgba(37, 99, 235, 0.2)',
+    marginRight: scaleWidth(16),
+    borderWidth: scaleSize(2.5),
+    borderColor: 'rgba(249, 250, 251, 0.25)',
   },
   dayCircleCompleted: {
     backgroundColor: '#10B981',
@@ -889,14 +1122,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#F0F0F0',
   },
   checkmark: {
-    fontSize: 24,
+    fontSize: scaleFont(24),
     color: '#ECFDF5',
     fontWeight: '700',
   },
   dayText: {
-    fontSize: 14,
+    fontSize: scaleFont(14),
     fontWeight: '600',
-    color: COLORS.text,
+    color: '#FFFFFF',
   },
   dayTextToday: {
     color: '#FFFFFF',
@@ -906,17 +1139,17 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   dayName: {
-    fontSize: 17,
+    fontSize: scaleFont(17),
     fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 6,
+    color: '#FFFFFF',
+    marginBottom: scaleHeight(6),
     letterSpacing: -0.2,
   },
   dayNameToday: {
     color: '#F97316',
   },
   dayNameRest: {
-    color: COLORS.textLight,
+    color: '#9CA3AF',
     fontWeight: '500',
   },
   dayMetaContainer: {
@@ -926,22 +1159,96 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   dayDurationBadge: {
-    backgroundColor: 'rgba(37, 99, 235, 0.1)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.18)',
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(4),
+    borderRadius: scaleSize(8),
     borderWidth: 1,
-    borderColor: 'rgba(37, 99, 235, 0.2)',
+    borderColor: 'rgba(249, 250, 251, 0.3)',
   },
   dayDuration: {
-    fontSize: 12,
-    color: '#2563EB',
+    fontSize: scaleFont(12),
+    color: '#F9FAFB',
     fontWeight: '700',
   },
+  dayDateBadge: {
+    backgroundColor: 'rgba(15, 23, 42, 0.24)',
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(4),
+    borderRadius: scaleSize(8),
+    borderWidth: 1,
+    borderColor: 'rgba(249, 250, 251, 0.24)',
+  },
+  dayDateText: {
+    fontSize: scaleFont(12),
+    color: '#E5E7EB',
+    fontWeight: '600',
+  },
+  dayBackground: {
+    borderRadius: 18,
+    marginHorizontal: 0,
+    marginBottom: 0,
+    overflow: 'hidden',
+    width: '100%',
+  },
+  dayBackgroundImage: {
+    resizeMode: 'cover',
+  },
+  dayBackgroundOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+  },
+  dayFocusBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(4),
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    marginBottom: scaleHeight(6),
+  },
+  dayFocusText: {
+    fontSize: scaleFont(11),
+    fontWeight: '600',
+    color: '#E5E7EB',
+    letterSpacing: 0.2,
+  },
+  playButtonContainer: {
+    width: getAdaptiveIconSize(56),
+    height: getAdaptiveIconSize(56),
+    borderRadius: getAdaptiveIconSize(28),
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  playButtonGradient: {
+    width: getAdaptiveIconSize(56),
+    height: getAdaptiveIconSize(56),
+    borderRadius: getAdaptiveIconSize(28),
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#F97316',
+    shadowOffset: { width: 0, height: scaleHeight(4) },
+    shadowOpacity: 0.4,
+    shadowRadius: scaleSize(10),
+  },
+  tryOtherButton: {
+    marginTop: scaleHeight(16),
+    borderRadius: scaleSize(18),
+    overflow: 'hidden',
+  },
+  tryOtherButtonGradient: {
+    paddingVertical: scaleHeight(14),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tryOtherButtonText: {
+    fontSize: scaleFont(15),
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
   dayIntensityBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(4),
+    borderRadius: getAdaptiveBorderRadius(8),
     borderWidth: 1,
   },
   dayIntensityHigh: {
@@ -957,132 +1264,261 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(156, 163, 175, 0.3)',
   },
   dayIntensityText: {
-    fontSize: 11,
+    fontSize: getAdaptiveFontSize(11),
     fontWeight: '700',
     color: COLORS.text,
   },
   dayDurationContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: getAdaptiveGap(6),
   },
   chevronContainer: {
-    width: 36,
-    height: 36,
+    width: getAdaptiveIconSize(36),
+    height: getAdaptiveIconSize(36),
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 8,
+    marginLeft: scaleWidth(8),
   },
   chevronCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: getAdaptiveIconSize(32),
+    height: getAdaptiveIconSize(32),
+    borderRadius: getAdaptiveIconSize(16),
     backgroundColor: 'rgba(249, 115, 22, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   chevron: {
-    fontSize: 22,
+    fontSize: getAdaptiveFontSize(22),
     color: '#F97316',
     fontWeight: '800',
   },
   statsCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 18,
-    marginHorizontal: 24,
-    marginBottom: 16,
+    borderRadius: scaleSize(24),
+    padding: scaleSize(18),
+    marginHorizontal: 0,
+    marginBottom: scaleHeight(16),
     borderWidth: 1,
     borderColor: 'rgba(65,77,84,0.08)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
+    shadowOffset: { width: 0, height: scaleHeight(8) },
     shadowOpacity: 0.06,
-    shadowRadius: 16,
+    shadowRadius: scaleSize(16),
     elevation: 3,
   },
   statsHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: scaleHeight(20),
   },
   statsHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: scaleSize(10),
+  },
+  statsContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scaleWidth(16),
+    width: '100%',
+  },
+  statsProgress: {
+    flex: 0.9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statsInfo: {
+    flex: 1,
+    gap: scaleHeight(12),
   },
   statsIconContainer: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(249, 115, 22, 0.1)',
+    width: getAdaptiveIconSize(36),
+    height: getAdaptiveIconSize(36),
+    borderRadius: getAdaptiveIconSize(18),
+    backgroundColor: 'rgba(0, 0, 0, 0.04)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   statsCardTitle: {
-    fontSize: 20,
+    fontSize: scaleFont(20),
     fontWeight: '800',
     color: COLORS.text,
     letterSpacing: -0.3,
   },
   chartContainer: {
-    marginBottom: 24,
+    marginBottom: scaleHeight(24),
     alignItems: 'center',
   },
   chart: {
-    marginVertical: 8,
+    marginVertical: scaleHeight(8),
+  },
+  circleWrapper: {
+    width: '100%',
+    alignItems: 'center',
+    marginBottom: scaleHeight(16),
+  },
+  circleCenter: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    height: '100%',
+  },
+  circleValue: {
+    fontSize: scaleFont(28),
+    fontWeight: '800',
+  },
+  circleLabel: {
+    marginTop: 4,
+    fontSize: scaleFont(12.5),
+    fontWeight: '700',
+    color: COLORS.textLight,
+    textAlign: 'center',
   },
   statsGrid: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: getAdaptiveGap(12),
+    flexWrap: 'wrap',
+    width: '100%',
+  },
+  infoBlock: {
+    backgroundColor: 'rgba(15, 23, 42, 0.02)',
+    borderRadius: scaleSize(16),
+    padding: scaleSize(14),
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.06)',
+    gap: scaleHeight(6),
+  },
+  infoBlockSecondary: {
+    paddingVertical: scaleHeight(12),
+  },
+  infoLabel: {
+    fontSize: scaleFont(12.5),
+    fontWeight: '700',
+    color: COLORS.textLight,
+    letterSpacing: 0.2,
+  },
+  infoValue: {
+    fontSize: scaleFont(28),
+    fontWeight: '800',
+    color: COLORS.text,
+    letterSpacing: -0.3,
+  },
+  infoSubtext: {
+    fontSize: scaleFont(11),
+    color: '#6B7280',
+    fontWeight: '600',
+  },
+  focusChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: scaleWidth(8),
+    marginTop: scaleHeight(4),
+  },
+  focusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(6),
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  focusDot: {
+    width: scaleSize(8),
+    height: scaleSize(8),
+    borderRadius: scaleSize(4),
+    marginRight: scaleWidth(8),
+  },
+  focusChipText: {
+    fontSize: scaleFont(12.5),
+    fontWeight: '700',
+    color: COLORS.text,
   },
   statCard: {
     flex: 1,
+    minWidth: '49%',
+    flexBasis: '49%',
     backgroundColor: '#F8F9FA',
-    borderRadius: 16,
-    padding: 16,
-    alignItems: 'center',
+    borderRadius: scaleSize(16),
+    padding: scaleSize(16),
+    alignItems: 'flex-start',
     borderWidth: 1,
     borderColor: 'rgba(65,77,84,0.05)',
   },
+  statCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: scaleWidth(12),
+  },
+  statCardMerged: {
+    width: '100%',
+  },
+  statTextColumn: {
+    flex: 1,
+    minWidth: 0,
+    gap: scaleHeight(4),
+  },
+  statRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: scaleWidth(8),
+  },
   statIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: getAdaptiveIconSize(40),
+    height: getAdaptiveIconSize(40),
+    borderRadius: getAdaptiveIconSize(20),
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: scaleHeight(12),
+  },
+  statIconContainerLarge: {
+    marginBottom: 0,
   },
   statValue: {
-    fontSize: 24,
+    fontSize: scaleFont(24),
     fontWeight: '800',
     color: COLORS.text,
-    marginBottom: 4,
+    marginBottom: scaleHeight(4),
+    textAlign: 'left',
+    flexWrap: 'wrap',
+    width: '100%',
+    flexShrink: 1,
   },
   statLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: scaleFont(12.5),
+    fontWeight: '700',
     color: COLORS.text,
-    marginBottom: 2,
+    marginBottom: scaleHeight(2),
+    textAlign: 'left',
+    width: '100%',
+    flexShrink: 1,
+  },
+  statLabelTight: {
+    marginBottom: 0,
   },
   statSubtext: {
-    fontSize: 10,
+    fontSize: scaleFont(10),
     color: COLORS.textLight,
-    textAlign: 'center',
-    lineHeight: 12,
+    textAlign: 'left',
+    lineHeight: scaleFont(12),
+    width: '100%',
+    flexShrink: 1,
   },
   bottomSpacer: {
-    height: 100,
+    height: scaleHeight(100),
   },
   skeletonCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
+    borderRadius: getAdaptiveBorderRadius(20),
+    padding: getAdaptivePadding(),
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 2,
   },
 });

@@ -82,13 +82,12 @@ const BodyTransformResultScreen = ({ navigation, route }: BodyTransformResultScr
 
   const handleShare = async () => {
     try {
-      const deltaText = `${weightDelta > 0 ? '+' : ''}${weightDelta}кг`;
-      const message = t('bodyTransformResult.shareMessage')
-        .replace('{current}', currentWeight.toString())
-        .replace('{target}', targetWeight.toString())
-        .replace('{delta}', deltaText);
+      const message =
+        (t('bodyTransformResult.shareMessageSimple') as string) || 'Моя трансформация в BioSlim';
+
       await Share.share({
         message,
+        url: `data:image/png;base64,${transformedImage}`,
       });
     } catch (error) {
       console.error('Share error:', error);
@@ -127,30 +126,6 @@ const BodyTransformResultScreen = ({ navigation, route }: BodyTransformResultScr
         <Text style={styles.subtitle}>
           {weightDelta < 0 ? t('bodyTransformResult.subtitleLose') : t('bodyTransformResult.subtitleGain')}
         </Text>
-
-        {/* Статистика */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>{t('bodyTransformResult.current')}</Text>
-            <Text style={styles.statValue}>{currentWeight} кг</Text>
-          </View>
-          <View style={styles.arrowContainer}>
-            <Text style={styles.arrow}>→</Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>{t('bodyTransformResult.target')}</Text>
-            <Text style={styles.statValue}>{targetWeight} кг</Text>
-          </View>
-          <View style={[styles.statCard, styles.deltaCard]}>
-            <Text style={styles.statLabel}>{t('bodyTransformResult.change')}</Text>
-            <Text style={[
-              styles.statValue,
-              weightDelta > 0 ? styles.statPositive : styles.statNegative
-            ]}>
-              {weightDelta > 0 ? '+' : ''}{weightDelta} кг
-            </Text>
-          </View>
-        </View>
 
         {/* Переключатель режимов просмотра */}
         <View style={styles.toggleContainer}>

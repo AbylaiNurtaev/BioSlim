@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useOnboarding } from '../context/OnboardingContext';
 import { apiService } from '../services/api';
 import { createWorkoutRequest } from '../utils/workoutMapper';
+import { useLanguage } from '../context/LanguageContext';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -33,6 +34,7 @@ const WorkoutSurveyCompleteScreen = ({ navigation, route }: WorkoutSurveyComplet
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [timeRemaining, setTimeRemaining] = useState(30);
   const { authToken, userProfile } = useOnboarding();
+  const { t } = useLanguage();
 
   useEffect(() => {
     // Сохраняем данные опроса при загрузке
@@ -139,12 +141,20 @@ const WorkoutSurveyCompleteScreen = ({ navigation, route }: WorkoutSurveyComplet
     }
   }, [isGenerating, timeRemaining]);
 
+  // Экран больше не нужен как отдельный "подтверждающий" шаг,
+  // оставляем его на случай навигации из старых мест, но сразу запускаем генерацию
+  useEffect(() => {
+    // При любом заходе на экран сразу запускаем генерацию,
+    // чтобы не требовать от пользователя ещё одно нажатие
+    handleGenerateWorkout();
+  }, []);
+
   const handleGenerateWorkout = async () => {
     setShowGenerationModal(true);
     setIsGenerating(true);
     setGenerationError(null);
     setTimeRemaining(30);
-    setGenerationProgress('Начинаем генерацию...');
+        setGenerationProgress(t('workoutSurvey.complete.progressStart', 'Начинаем генерацию...'));
 
     const surveyData = {
       healthPermission: route?.params?.healthPermission ?? false,
@@ -166,11 +176,11 @@ const WorkoutSurveyCompleteScreen = ({ navigation, route }: WorkoutSurveyComplet
 
       // Сообщения о прогрессе
       const progressMessages = [
-        'Анализируем ваши данные...',
-        'Подбираем упражнения...',
-        'Формируем программу...',
-        'Оптимизируем нагрузку...',
-        'Почти готово...',
+        t('workoutSurvey.complete.progressAnalyze', 'Анализируем ваши данные...'),
+        t('workoutSurvey.complete.progressSelect', 'Подбираем упражнения...'),
+        t('workoutSurvey.complete.progressForm', 'Формируем программу...'),
+        t('workoutSurvey.complete.progressOptimize', 'Оптимизируем нагрузку...'),
+        t('workoutSurvey.complete.progressAlmost', 'Почти готово...'),
       ];
 
       let messageIndex = 0;
@@ -191,27 +201,39 @@ const WorkoutSurveyCompleteScreen = ({ navigation, route }: WorkoutSurveyComplet
         progressWidthAnim.stopAnimation();
 
         if (response.success && response.data && response.data.workouts && response.data.workouts.length > 0) {
-          setGenerationProgress('Готово!');
+          setGenerationProgress(t('workoutSurvey.complete.progressDone', 'Готово!'));
+          
+          // Очищаем кэш старого плана недели, чтобы при следующем заходе подгрузился новый с бэка
+          try {
+            await AsyncStorage.removeItem('workout_week_data');
+            await AsyncStorage.removeItem('workout_week_timestamp');
+            // Также очищаем локальный список завершённых тренировок, т.к. программа полностью изменилась
+            await AsyncStorage.removeItem('completed_workouts');
+          } catch (cacheError) {
+            console.error('Failed to clear cached workout week after regeneration:', cacheError);
+          }
+          
+          // Сохраняем последний сгенерированный план (используется как резервный источник оффлайн)
           await AsyncStorage.setItem('generated_workouts', JSON.stringify(response.data.workouts));
           console.log('Generated workouts saved:', response.data.workouts);
           
           // Удаляем флаг "нет программы", так как тренировка сгенерирована
           await AsyncStorage.removeItem('workout_no_program');
 
-          // Переход на страницу заметок через 1.5 секунды
+          // Переход в раздел тренировок через 1.5 секунды
           setTimeout(() => {
             setIsGenerating(false);
             setShowGenerationModal(false);
             const parentNavigator = navigation.getParent();
             if (parentNavigator) {
-              parentNavigator.navigate('Main', { screen: 'Notes' });
+              parentNavigator.navigate('Main', { screen: 'Workouts' });
             } else {
-              navigation.navigate('Main', { screen: 'Notes' });
+              navigation.navigate('Main', { screen: 'Workouts' });
             }
           }, 1500);
         } else {
           console.error('Failed to generate workout:', response.error);
-          const errorMessage = response.error || 'Не удалось сгенерировать тренировку';
+          const errorMessage = response.error || t('workoutSurvey.complete.errorGenerate', 'Не удалось сгенерировать тренировку');
           setGenerationError(errorMessage);
           setGenerationProgress('Ошибка');
           setIsGenerating(false);
@@ -228,9 +250,9 @@ const WorkoutSurveyCompleteScreen = ({ navigation, route }: WorkoutSurveyComplet
               // Если нельзя вернуться назад, идем на главный экран
               const parentNavigator = navigation.getParent();
               if (parentNavigator) {
-                parentNavigator.navigate('Main', { screen: 'Notes' });
+                parentNavigator.navigate('Main', { screen: 'Workouts' });
               } else {
-                navigation.navigate('Main', { screen: 'Notes' });
+                navigation.navigate('Main', { screen: 'Workouts' });
               }
             }
           }, 3000);

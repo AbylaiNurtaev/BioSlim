@@ -53,36 +53,12 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
   // const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   // const [isSaving, setIsSaving] = useState(false);
 
-  // Извлекаем exerciseId - сначала пробуем exerciseId, потом парсим из id
+  // Извлекаем exerciseId - сначала пробуем exerciseId, потом число, потом парсим из строки id
   const getExerciseId = (): number | null => {
     // Если есть прямое поле exerciseId, используем его
     if (exercise.exerciseId !== undefined && exercise.exerciseId !== null) {
       console.log('Using direct exerciseId:', exercise.exerciseId);
       return exercise.exerciseId;
-    }
-    
-    // Иначе пытаемся извлечь из id
-    if (!exercise.id) {
-      console.log('Exercise ID is missing');
-      return null;
-    }
-    
-    console.log('Trying to extract exerciseId from:', exercise.id);
-    
-    // Пробуем разные форматы: exercise-123, или просто число
-    let match = exercise.id.match(/exercise-(\d+)/);
-    if (match) {
-      const id = parseInt(match[1], 10);
-      console.log('Extracted ID from exercise-XXX format:', id);
-      return id;
-    }
-    
-    // Пробуем просто число в строке
-    match = exercise.id.match(/(\d+)/);
-    if (match) {
-      const id = parseInt(match[1], 10);
-      console.log('Extracted ID from number format:', id);
-      return id;
     }
     
     // Если exercise.id уже число
@@ -91,6 +67,31 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
       return exercise.id;
     }
     
+    // Иначе пытаемся извлечь из строкового id
+    if (!exercise.id) {
+      console.log('Exercise ID is missing');
+      return null;
+    }
+    
+    console.log('Trying to extract exerciseId from:', exercise.id);
+    
+    const idStr = String(exercise.id);
+    
+    // Пробуем разные форматы: exercise-123, или просто число в строке
+    let match = idStr.match(/exercise-(\d+)/);
+    if (match) {
+      const id = parseInt(match[1], 10);
+      console.log('Extracted ID from exercise-XXX format:', id);
+      return id;
+    }
+    
+    // Пробуем просто число в строке
+    match = idStr.match(/(\d+)/);
+    if (match) {
+      const id = parseInt(match[1], 10);
+      console.log('Extracted ID from number format:', id);
+      return id;
+    }
     console.log('Could not extract exerciseId from:', exercise.id);
     return null;
   };

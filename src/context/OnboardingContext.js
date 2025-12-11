@@ -1,8 +1,17 @@
-import React, { createContext, useState, useContext } from 'react';
+import React, { createContext, useState, useContext, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { apiService } from '../services/api';
+import {
+  saveSecureToken,
+  getSecureToken,
+  removeSecureToken,
+  saveSecureUser,
+  getSecureUser,
+  removeSecureUser,
+  clearSecureStorage,
+} from '../utils/secureStorage';
 
 const OnboardingContext = createContext();
 
@@ -31,11 +40,15 @@ export const OnboardingProvider = ({ children }) => {
     speed: '',
     dietType: '', // Будет заполняться из diet
     weightFluctuation: '',
+    useManualCalories: false,
+    manualDailyCalories: '',
   });
 
   const [authToken, setAuthToken] = useState(null);
   const [userProfile, setUserProfile] = useState(null); // Полный профиль пользователя
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  const [googleAuthData, setGoogleAuthData] = useState(null); // Данные Google для регистрации после опроса
+  const [isNewUserInOnboarding, setIsNewUserInOnboarding] = useState(false); // Флаг для новых пользователей в опросе
 
   const updateUserData = (field, value) => {
     setUserData(prev => ({ ...prev, [field]: value }));
@@ -109,15 +122,18 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
-   * Сохранение токена и данных пользователя в AsyncStorage
+   * Сохранение токена и данных пользователя в безопасном хранилище
    */
   const saveAuthToken = async (token, user = null) => {
     try {
-      await AsyncStorage.setItem('access_token', token);
-      setAuthToken(token);
+      // Используем безопасное хранилище
+      const saved = await saveSecureToken(token);
+      if (saved) {
+        setAuthToken(token);
+      }
       
       if (user) {
-        await AsyncStorage.setItem('user', JSON.stringify(user));
+        await saveSecureUser(user);
       }
     } catch (error) {
       console.error('Error saving token:', error);
@@ -125,11 +141,11 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
-   * Получение токена из AsyncStorage
+   * Получение токена из безопасного хранилища
    */
   const loadAuthToken = async () => {
     try {
-      const token = await AsyncStorage.getItem('access_token');
+      const token = await getSecureToken();
       if (token) {
         setAuthToken(token);
       }
@@ -183,14 +199,29 @@ export const OnboardingProvider = ({ children }) => {
 
   /**
    * Загрузка профиля из кэша (AsyncStorage)
+   * Использует useCallback для предотвращения бесконечных вызовов
    */
-  const loadCachedProfile = async () => {
+  const loadCachedProfile = useCallback(async () => {
+    // Если профиль уже загружен, не загружаем снова
+    if (userProfile) {
+      return userProfile;
+    }
+
     try {
+      // Сначала пробуем загрузить из безопасного хранилища
+      const secureUser = await getSecureUser();
+      if (secureUser) {
+        setUserProfile(secureUser);
+        console.log('Loaded profile from secure storage');
+        return secureUser;
+      }
+
+      // Fallback на обычный кэш
       const cachedProfile = await AsyncStorage.getItem('user_profile');
       if (cachedProfile) {
         const profile = JSON.parse(cachedProfile);
         setUserProfile(profile);
-        console.log('Loaded profile from cache:', profile);
+        console.log('Loaded profile from cache');
         return profile;
       }
       return null;
@@ -198,7 +229,7 @@ export const OnboardingProvider = ({ children }) => {
       console.error('Error loading cached profile:', error);
       return null;
     }
-  };
+  }, []); // Пустой массив зависимостей - функция не должна пересоздаваться
 
   /**
    * Обновление отдельных полей профиля (только локально)
@@ -239,6 +270,11 @@ export const OnboardingProvider = ({ children }) => {
         
         // Обновляем кэш
         await AsyncStorage.setItem('user_profile', JSON.stringify(updatedProfile));
+        try {
+          await saveSecureUser(updatedProfile);
+        } catch (e) {
+          console.error('Failed to update secure user cache', e);
+        }
         
         return { success: true, data: updatedProfile };
       } else {
@@ -256,9 +292,8 @@ export const OnboardingProvider = ({ children }) => {
    */
   const clearAuthToken = async () => {
     try {
-      await AsyncStorage.removeItem('access_token');
-      await AsyncStorage.removeItem('user');
-      await AsyncStorage.removeItem('user_profile');
+      await clearSecureStorage();
+      await AsyncStorage.removeItem('user_profile'); // Кэш профиля (не чувствительные данные)
       setAuthToken(null);
       setUserProfile(null);
     } catch (error) {
@@ -308,14 +343,29 @@ export const OnboardingProvider = ({ children }) => {
         speed: dataToUse.speed,
         dietType: dataToUse.dietType,
         weightFluctuation: dataToUse.weightFluctuation,
+        useManualCalories: dataToUse.useManualCalories || false,
+        manualDailyCalories: dataToUse.manualDailyCalories || undefined,
       };
 
-      // Удаляем пустые поля
+      // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
       Object.keys(registrationData).forEach(key => {
-        if (!registrationData[key]) {
+        if (key === 'useManualCalories') {
+          // Сохраняем useManualCalories всегда
+          return;
+        }
+        if (key === 'manualDailyCalories' && registrationData.useManualCalories) {
+          // Сохраняем manualDailyCalories только если useManualCalories = true
+          return;
+        }
+        if (!registrationData[key] && registrationData[key] !== 0 && registrationData[key] !== false) {
           delete registrationData[key];
         }
       });
+      
+      // Если useManualCalories = false, удаляем manualDailyCalories
+      if (!registrationData.useManualCalories && registrationData.manualDailyCalories) {
+        delete registrationData.manualDailyCalories;
+      }
 
       console.log('Sending registration data:', registrationData);
 
@@ -413,13 +463,57 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
-   * Вход через Google
+   * Сохранение данных Google для регистрации после опроса
+   * @param {string} accessToken - Clerk session token (idToken)
+   * @param {string} email - Email пользователя от Clerk
+   * @param {object} userData - Дополнительные данные пользователя (name и т.д.)
    */
-  const googleSignIn = async (idToken) => {
+  const checkEmailByGoogle = async (accessToken, email, userData = {}) => {
+    try {
+      console.log('💾 Saving Google auth data for registration:', { email, hasToken: !!accessToken });
+      
+      // Сохраняем данные Google для последующей регистрации
+      // Сохраняем существующий onboardingToken если он есть
+      setGoogleAuthData(prev => ({
+        ...prev,
+        accessToken, // Clerk session token
+        user: { email, ...userData },
+        email, // Сохраняем email отдельно для удобства
+        userId: userData.userId, // Сохраняем userId если он есть
+        // Сохраняем onboardingToken если он уже был установлен в googleSignIn
+        onboardingToken: prev?.onboardingToken || undefined,
+      }));
+      
+      // Устанавливаем флаг, что новый пользователь проходит опрос
+      // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
+      setIsNewUserInOnboarding(true);
+      
+      // Обновляем данные пользователя из Google
+      updateMultipleFields({
+        name: userData.name || '',
+        email: email,
+      });
+      
+      console.log('✅ Google auth data saved successfully, isNewUserInOnboarding = true');
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving Google auth data:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка сохранения данных Google' 
+      };
+    }
+  };
+
+  /**
+   * Вход через Google
+   * @param {object} payload - объект с idToken (Google ID Token или Clerk session token) и опционально onboardingData
+   */
+  const googleSignIn = async (payload) => {
     try {
       console.log('Google Sign In with idToken...');
       
-      const response = await apiService.googleSignIn(idToken);
+      const response = await apiService.googleSignIn(payload);
 
       console.log('Google Sign In response:', response);
 
@@ -429,6 +523,35 @@ export const OnboardingProvider = ({ children }) => {
       }
 
       if (response.success && response.data) {
+        const { isNewUser, requiresOnboarding, access_token } = response.data;
+        
+        // Если это новый пользователь, сохраняем токен для последующего завершения onboarding
+        // Но НЕ загружаем профиль и НЕ переключаемся на главный экран
+        if (isNewUser === true || isNewUser === 'true' || requiresOnboarding === true) {
+          console.log('🆕 New user detected in googleSignIn - saving token for onboarding completion');
+          
+          // ВАЖНО: Устанавливаем флаг ДО сохранения токена, чтобы предотвратить переключение стека
+          setIsNewUserInOnboarding(true);
+          
+          // Сохраняем токен во временное хранилище для использования при завершении опроса
+          // НЕ сохраняем в authToken, чтобы не переключать навигацию
+          if (access_token) {
+            // Сохраняем токен в googleAuthData для использования при завершении опроса
+            setGoogleAuthData(prev => ({
+              ...prev,
+              onboardingToken: access_token, // JWT токен для завершения onboarding
+            }));
+            console.log('💾 Saved onboarding token for later use');
+          }
+          
+          // НЕ загружаем профиль, НЕ переключаем навигацию
+          // Просто возвращаем данные с флагом isNewUser
+          return { success: true, data: response.data, isNewUser: true };
+        }
+        
+        // Если это существующий пользователь - сохраняем токен и загружаем профиль
+        console.log('🔐 Existing user - saving token and loading profile');
+        
         // Сохраняем токен и данные пользователя
         await saveAuthToken(response.data.access_token, response.data.user);
         
@@ -443,7 +566,11 @@ export const OnboardingProvider = ({ children }) => {
           email: response.data.user.email,
           name: response.data.user.name,
         });
-        return { success: true, data: response.data };
+        
+        // Очищаем сохраненные данные Google
+        setGoogleAuthData(null);
+        
+        return { success: true, data: response.data, isNewUser: false };
       } else {
         return { success: false, error: response.error || 'Ошибка входа через Google' };
       }
@@ -456,12 +583,131 @@ export const OnboardingProvider = ({ children }) => {
     }
   };
 
+  /**
+   * Регистрация через Google после прохождения опроса
+   */
+  const registerWithGoogle = async () => {
+    if (!googleAuthData) {
+      return { success: false, error: 'Данные Google не найдены' };
+    }
+
+    try {
+      console.log('📝 Completing onboarding with saved token...');
+      
+      // Подготавливаем данные опроса
+      const onboardingData = {
+        name: userData.name,
+        gender: userData.gender,
+        activityLevel: userData.activityLevel,
+        referralSource: userData.referralSource,
+        height: userData.height,
+        weight: userData.weight,
+        goal: userData.goal,
+        targetWeight: userData.targetWeight,
+        speed: userData.speed,
+        dietType: userData.dietType,
+        weightFluctuation: userData.weightFluctuation,
+        useManualCalories: userData.useManualCalories || false,
+        manualDailyCalories: userData.manualDailyCalories || undefined,
+      };
+
+      // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
+      Object.keys(onboardingData).forEach(key => {
+        if (key === 'useManualCalories') {
+          // Сохраняем useManualCalories всегда
+          return;
+        }
+        if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
+          // Сохраняем manualDailyCalories только если useManualCalories = true
+          return;
+        }
+        if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
+          delete onboardingData[key];
+        }
+      });
+      
+      // Если useManualCalories = false, удаляем manualDailyCalories
+      if (!onboardingData.useManualCalories && onboardingData.manualDailyCalories) {
+        delete onboardingData.manualDailyCalories;
+      }
+
+      // Проверяем, есть ли сохраненный токен для завершения onboarding
+      if (googleAuthData.onboardingToken) {
+        console.log('✅ Using saved onboarding token to complete registration');
+        
+        // Используем новый эндпоинт для завершения onboarding
+        const response = await apiService.completeOnboarding(
+          googleAuthData.onboardingToken,
+          onboardingData
+        );
+
+        if (response.success && response.data) {
+          // Сохраняем новый токен и данные пользователя
+          await saveAuthToken(response.data.access_token, response.data.user);
+          
+          // Загружаем полный профиль с сервера
+          await loadUserProfile(response.data.access_token);
+
+          // Регистрируем устройство для уведомлений
+          await registerDeviceNotifications();
+          
+          // Очищаем сохраненные данные Google
+          setGoogleAuthData(null);
+          // Сбрасываем флаг нового пользователя в опросе
+          setIsNewUserInOnboarding(false);
+          
+          console.log('✅ Onboarding completed successfully');
+          return { success: true, data: response.data };
+        } else {
+          return { success: false, error: response.error || 'Ошибка завершения onboarding' };
+        }
+      } else {
+        // Fallback: если токена нет, используем старый метод (для обратной совместимости)
+        console.log('⚠️ No onboarding token found, using fallback method');
+        
+        const payload = {
+          idToken: googleAuthData.accessToken,
+          isClerkToken: true,
+          onboardingData: onboardingData,
+        };
+        
+        if (googleAuthData.userId) {
+          payload.userId = googleAuthData.userId;
+        }
+        
+        const response = await apiService.googleSignIn(payload);
+
+        if (response.success && response.data) {
+          await saveAuthToken(response.data.access_token, response.data.user);
+          await loadUserProfile(response.data.access_token);
+          await registerDeviceNotifications();
+          setGoogleAuthData(null);
+          setIsNewUserInOnboarding(false);
+          return { success: true, data: response.data };
+        } else {
+          return { success: false, error: response.error || 'Ошибка регистрации через Google' };
+        }
+      }
+    } catch (error) {
+      console.error('Google Registration exception:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка регистрации через Google' 
+      };
+    }
+  };
+
   return (
     <OnboardingContext.Provider value={{
       userData,
       updateUserData,
       updateMultipleFields,
       authToken,
+      googleAuthData,
+      isNewUserInOnboarding,
+      setIsNewUserInOnboarding,
+      checkEmailByGoogle,
+      registerWithGoogle,
       saveAuthToken,
       loadAuthToken,
       clearAuthToken,
@@ -475,6 +721,7 @@ export const OnboardingProvider = ({ children }) => {
       loadCachedProfile,
       updateProfileField,
       updateUserProfile,
+      registerDeviceNotifications,
     }}>
       {children}
     </OnboardingContext.Provider>

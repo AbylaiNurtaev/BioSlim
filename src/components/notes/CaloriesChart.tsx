@@ -365,6 +365,7 @@ const styles = StyleSheet.create({
     bottom: 20, // Оставляем место для числа дня
     left: 0,
     minHeight: 0,
+    maxHeight: BAR_HEIGHT-20,
   },
   dayNumber: {
     position: 'absolute',

@@ -93,12 +93,6 @@ const WorkoutsScreen = ({ navigation }) => {
             />
           ))}
         </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.infoText}>
-            {t('workoutActivity.info')}
-          </Text>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Calify",
+    "name": "BioSlim",
     "slug": "calify",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -35,7 +35,8 @@
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.ACTIVITY_RECOGNITION",
-        "android.permission.BODY_SENSORS"
+        "android.permission.BODY_SENSORS",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -49,6 +50,13 @@
           "cameraPermission": "Разрешите доступ к камере для сканирования еды"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ea05cd56-5ca4-4171-8f34-bd667e234163"
+      },
+      "clerkPublishableKey": "pk_test_bGlrZWQtYnVycm8tMC5jbGVyay5hY2NvdW50cy5kZXYk"
+    },
+    "owner": "abekeshka"
   }
 }

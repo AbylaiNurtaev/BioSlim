@@ -1,9 +1,9 @@
 import React from 'react';
-import { Pressable, Text, StyleSheet, View } from 'react-native';
+import { Pressable, Text, StyleSheet, View, Image, ImageSourcePropType } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   withSpring,
-  interpolate,
+  withTiming,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -14,9 +14,11 @@ interface GoalCardProps {
   description: string;
   emoji: string;
   gradient: [string, string];
+  image?: ImageSourcePropType;
   selected: boolean;
   onPress: () => void;
   benefits: string[];
+  cardHeight?: number;
 }
 
 export default function GoalCard({
@@ -24,83 +26,133 @@ export default function GoalCard({
   description,
   emoji,
   gradient,
+  image,
   selected,
   onPress,
   benefits,
+  cardHeight = 200,
 }: GoalCardProps) {
   const animatedStyle = useAnimatedStyle(() => {
-    const scale = withSpring(selected ? 1.02 : 1, { damping: 15 });
+    const scale = withSpring(selected ? 1.02 : 1, { 
+      damping: 20,
+      stiffness: 300,
+    });
+    const elevation = withTiming(selected ? 24 : 8, { duration: 200 });
     
     return {
       transform: [{ scale }],
+      shadowRadius: elevation,
+      elevation: selected ? 12 : 6,
+    };
+  });
+
+  const contentStyle = useAnimatedStyle(() => {
+    const translateY = withSpring(selected ? -2 : 0, { damping: 20 });
+    return {
+      transform: [{ translateY }],
     };
   });
 
   return (
     <AnimatedPressable
       onPress={onPress}
-      style={[styles.container, animatedStyle]}
+      style={[styles.container, { height: cardHeight }, animatedStyle]}
       accessibilityRole="radio"
       accessibilityState={{ selected }}
     >
-      {/* Градиентный фон */}
-      <LinearGradient
-        colors={gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.gradient}
-      />
+      {/* Изображение как фон */}
+      {image && (
+        <View style={styles.imageWrapper}>
+          <Image 
+            source={image} 
+            style={[styles.backgroundImage, selected && styles.backgroundImageSelected]} 
+            resizeMode="cover" 
+          />
+          <View style={[styles.darkOverlay, selected && styles.darkOverlaySelected]} />
+        </View>
+      )}
       
+      {/* Градиентный overlay для читаемости текста */}
+      <LinearGradient
+        colors={['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.7)']}
+        start={{ x: 0, y: 0.3 }}
+        end={{ x: 0, y: 1 }}
+        style={styles.gradientOverlay}
+      />
+
       {/* Выбранная рамка */}
       {selected && (
         <View style={styles.selectedBorder} />
       )}
 
-      {/* Чекбокс */}
+      {/* Контент */}
+      <Animated.View style={[styles.content, contentStyle]}>
+        {/* Заголовок */}
+        <Text style={styles.title}>{title}</Text>
+        
+        {/* Описание */}
+        <Text style={styles.description} numberOfLines={2}>
+          {description}
+        </Text>
+      </Animated.View>
+
+      {/* Индикатор выбора в углу */}
       {selected && (
-        <View style={styles.checkbox}>
-          <Text style={styles.checkmark}>✓</Text>
+        <View style={styles.selectedBadge}>
+          <View style={styles.selectedBadgeInner} />
         </View>
       )}
-
-      {/* Контент */}
-      <View style={styles.content}>
-        <Text style={styles.emoji}>{emoji}</Text>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
-        
-        <View style={styles.benefitsContainer}>
-          {benefits.map((benefit, index) => (
-            <View key={index} style={styles.benefitRow}>
-              <Text style={styles.benefitDot}>•</Text>
-              <Text style={styles.benefitText}>{benefit}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
     </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    height: 280,
-    borderRadius: 32,
-    marginBottom: 20,
+    borderRadius: 24,
+    marginBottom: 16,
     overflow: 'hidden',
     position: 'relative',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 10,
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    elevation: 6,
+    backgroundColor: '#FFFFFF',
   },
-  gradient: {
+  imageWrapper: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: 0,
     bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+  backgroundImage: {
+    width: '100%',
+    height: '100%',
+  },
+  backgroundImageSelected: {
+    opacity: 1,
+  },
+  darkOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+  },
+  darkOverlaySelected: {
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+  },
+  gradientOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 1,
   },
   selectedBorder: {
     position: 'absolute',
@@ -108,11 +160,43 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderRadius: 32,
-    borderWidth: 4,
+    borderRadius: 24,
+    borderWidth: 3,
     borderColor: '#FFFFFF',
+    zIndex: 2,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.5,
+    shadowRadius: 12,
   },
-  checkbox: {
+  content: {
+    flex: 1,
+    padding: 28,
+    justifyContent: 'flex-end',
+    zIndex: 3,
+  },
+  title: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 8,
+    letterSpacing: -1,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+    lineHeight: 38,
+  },
+  description: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#FFFFFF',
+    opacity: 0.95,
+    lineHeight: 24,
+    textShadowColor: 'rgba(0, 0, 0, 0.4)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  selectedBadge: {
     position: 'absolute',
     top: 20,
     right: 20,
@@ -122,66 +206,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 2,
+    zIndex: 4,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
-    shadowRadius: 4,
+    shadowRadius: 8,
+    elevation: 6,
   },
-  checkmark: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#10b981',
-  },
-  content: {
-    flex: 1,
-    padding: 28,
-    justifyContent: 'center',
-  },
-  emoji: {
-    fontSize: 56,
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 8,
-    textShadowColor: 'rgba(0, 0, 0, 0.2)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 4,
-  },
-  description: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#FFFFFF',
-    opacity: 0.95,
-    marginBottom: 16,
-    textShadowColor: 'rgba(0, 0, 0, 0.15)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
-  },
-  benefitsContainer: {
-    gap: 6,
-  },
-  benefitRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  benefitDot: {
-    fontSize: 16,
-    color: '#FFFFFF',
-    marginRight: 8,
-    opacity: 0.9,
-  },
-  benefitText: {
-    flex: 1,
-    fontSize: 14,
-    color: '#FFFFFF',
-    opacity: 0.9,
-    textShadowColor: 'rgba(0, 0, 0, 0.1)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
+  selectedBadgeInner: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#10b981',
   },
 });
 

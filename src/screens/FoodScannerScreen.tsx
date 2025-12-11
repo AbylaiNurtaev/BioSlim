@@ -13,15 +13,17 @@ import { getMealTypeByTime, isValidMealType } from '../utils/mealType';
 import { useLanguage } from '../context/LanguageContext';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const SCAN_FRAME_WIDTH = SCREEN_WIDTH * 0.95;
+const SCAN_FRAME_HEIGHT = SCREEN_HEIGHT * 0.62;
 
 interface ScannerCornerProps {
   position: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
   animated?: boolean;
 }
 
-// Красивые анимированные уголки сканера
+// Премиальные мягкие уголки сканера
 const CORNER_THICKNESS = 8;
-const CORNER_RADIUS = 18;
+const CORNER_LENGTH = 46;
 
 const ScannerCorner = ({ position, animated = false }: ScannerCornerProps) => {
   const scaleAnim = useRef(new Animated.Value(1)).current;
@@ -45,59 +47,94 @@ const ScannerCorner = ({ position, animated = false }: ScannerCornerProps) => {
     }
   }, [animated]);
 
-  const cornerStyles = {
-    topLeft: { top: 0, left: 0, borderTopWidth: CORNER_THICKNESS, borderLeftWidth: CORNER_THICKNESS },
-    topRight: { top: 0, right: 0, borderTopWidth: CORNER_THICKNESS, borderRightWidth: CORNER_THICKNESS },
-    bottomLeft: { bottom: 0, left: 0, borderBottomWidth: CORNER_THICKNESS, borderLeftWidth: CORNER_THICKNESS },
-    bottomRight: { bottom: 0, right: 0, borderBottomWidth: CORNER_THICKNESS, borderRightWidth: CORNER_THICKNESS },
+  const cornerPlacement = {
+    topLeft: { top: 0, left: 0 },
+    topRight: { top: 0, right: 0 },
+    bottomLeft: { bottom: 0, left: 0 },
+    bottomRight: { bottom: 0, right: 0 },
   };
+
+  const isTop = position === 'topLeft' || position === 'topRight';
+  const isLeft = position === 'topLeft' || position === 'bottomLeft';
+  const isRight = position === 'topRight' || position === 'bottomRight';
+  const isBottom = position === 'bottomLeft' || position === 'bottomRight';
+
+  const barCommon = {
+    backgroundColor: '#FFFFFF',
+    borderRadius: CORNER_THICKNESS * 1.5,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  } as const;
 
   return (
     <Animated.View
       style={[
-        styles.scannerCorner,
-        cornerStyles[position],
+        {
+          position: 'absolute',
+          width: CORNER_LENGTH,
+          height: CORNER_LENGTH,
+        },
+        cornerPlacement[position],
         animated && { transform: [{ scale: scaleAnim }] },
       ]}
-    />
+    >
+      {/* Горизонтальная полоска */}
+      <View
+        style={[
+          {
+            position: 'absolute',
+            width: CORNER_LENGTH,
+            height: CORNER_THICKNESS,
+            top: isTop ? 0 : undefined,
+            bottom: isBottom ? 0 : undefined,
+            left: 0,
+            right: 0,
+          },
+          barCommon,
+        ]}
+      />
+      {/* Вертикальная полоска */}
+      <View
+        style={[
+          {
+            position: 'absolute',
+            width: CORNER_THICKNESS,
+            height: CORNER_LENGTH,
+            left: isLeft ? 0 : undefined,
+            right: isRight ? 0 : undefined,
+            top: 0,
+            bottom: 0,
+          },
+          barCommon,
+        ]}
+      />
+    </Animated.View>
   );
 };
 
 // Сканирующая линия
 const ScanningLine = () => {
   const translateY = useRef(new Animated.Value(0)).current;
-  const opacity = useRef(new Animated.Value(0.8)).current;
 
   useEffect(() => {
+    const travel = Math.max(SCAN_FRAME_HEIGHT - 8, 0); // вся высота рамки
     Animated.loop(
-      Animated.parallel([
-        Animated.sequence([
-          Animated.timing(translateY, {
-            toValue: 300,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(translateY, {
-            toValue: 0,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.sequence([
-          Animated.timing(opacity, {
-            toValue: 1,
-            duration: 1000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(opacity, {
-            toValue: 0.6,
-            duration: 1000,
-            useNativeDriver: true,
-          }),
-        ]),
+      Animated.sequence([
+        Animated.timing(translateY, {
+          toValue: travel,
+          duration: 2400,
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 2400,
+          useNativeDriver: true,
+        }),
       ])
     ).start();
-  }, []);
+  }, [translateY]);
 
   return (
     <Animated.View
@@ -105,7 +142,6 @@ const ScanningLine = () => {
         styles.scanLine,
         {
           transform: [{ translateY }],
-          opacity,
         },
       ]}
     >
@@ -121,7 +157,7 @@ const ScanningLine = () => {
 
 const FoodScannerScreen = ({ navigation, route }: any) => {
   const { authToken } = useOnboarding();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [permission, requestPermission] = useCameraPermissions();
   const [isScanning, setIsScanning] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
@@ -188,12 +224,13 @@ const FoodScannerScreen = ({ navigation, route }: any) => {
 
         console.log('Image size (base64):', Math.round(base64data.length / 1024), 'KB');
 
-        const result = await apiService.analyzeFoodImage(authToken, base64data);
+        const result = await apiService.analyzeFoodImage(authToken, base64data, language as 'ru' | 'kz' | 'en');
 
         setIsScanning(false);
 
         if (result.success && result.data) {
-          const foodData = result.data.data || result.data;
+          const payload: any = result.data as any;
+          const foodData = payload?.data || result.data;
 
           navigation.navigate('FoodAnalysis', {
             analysisData: foodData,
@@ -447,24 +484,17 @@ const styles = StyleSheet.create({
   },
   scannerFrame: {
     position: 'absolute',
-    top: SCREEN_HEIGHT * 0.25,
-    left: (SCREEN_WIDTH - 320) / 2,
-    width: 320,
-    height: 320,
+    top: SCREEN_HEIGHT * 0.16,
+    left: SCREEN_WIDTH * 0.025,
+    width: SCAN_FRAME_WIDTH,
+    height: SCAN_FRAME_HEIGHT,
     zIndex: 5,
-  },
-  scannerCorner: {
-    position: 'absolute',
-    width: 72,
-    height: 72,
-    borderColor: '#FFFFFF',
-    borderRadius: CORNER_RADIUS,
   },
   scannerInner: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'flex-end',
-    paddingBottom: 20,
+    paddingBottom: 42, // чуть ниже подсказка
   },
   scannerHint: {
     fontSize: 15,
@@ -552,15 +582,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scanFrame: {
-    width: 340,
-    height: 340,
+    width: SCAN_FRAME_WIDTH,
+    height: SCAN_FRAME_HEIGHT,
     position: 'relative',
+    alignItems: 'stretch',
+    justifyContent: 'flex-start',
+    overflow: 'hidden', // чтобы линия не выходила за рамку
   },
   scanLine: {
     position: 'absolute',
     left: 0,
     right: 0,
-    height: 3,
+    height: 4,
+    top: 0,
     zIndex: 10,
   },
   scanLineGradient: {
@@ -573,8 +607,9 @@ const styles = StyleSheet.create({
   },
   scanTextContainer: {
     position: 'absolute',
-    top: SCREEN_HEIGHT * 0.22,
+    top: '50%',
     alignSelf: 'center',
+    transform: [{ translateY: -24 }],
   },
   scanTextBadge: {
     paddingVertical: 14,

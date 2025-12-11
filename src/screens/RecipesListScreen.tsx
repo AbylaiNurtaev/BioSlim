@@ -16,6 +16,7 @@ import { BlurView } from 'expo-blur';
 import BackButton from '../components/BackButton';
 import { COLORS } from '../constants/colors';
 import { useLanguage } from '../context/LanguageContext';
+import { translateRecipes, translateRecipe } from '../utils/translation';
 
 interface Recipe {
   title: string;
@@ -52,8 +53,9 @@ interface RecipesListScreenProps {
 }
 
 const RecipesListScreen: React.FC<RecipesListScreenProps> = ({ navigation, route }) => {
-  const { t } = useLanguage();
-  const { recipes = [], detectedIngredients = [] } = route?.params || {};
+  const { t, language } = useLanguage();
+  const { recipes: initialRecipes = [], detectedIngredients = [] } = route?.params || {};
+  const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -102,10 +104,11 @@ const RecipesListScreen: React.FC<RecipesListScreenProps> = ({ navigation, route
     }
   }, [isLoading, loadingAnim, pulseAnim]);
 
-  const openRecipeDetail = (recipe: Recipe) => {
+  const openRecipeDetail = async (recipe: Recipe) => {
     console.log('Opening recipe detail:', recipe);
-    console.log('Recipe data:', JSON.stringify(recipe, null, 2));
-    setSelectedRecipe(recipe);
+    // Переводим рецепт перед открытием деталей (если еще не переведен)
+    const translated = await translateRecipe(recipe, language);
+    setSelectedRecipe(translated);
     setModalVisible(true);
     // Устанавливаем начальное значение и сразу запускаем анимацию
     fadeAnim.setValue(0);

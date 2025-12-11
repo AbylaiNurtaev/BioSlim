@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
@@ -23,12 +23,16 @@ import Fireworks from '../components/notes/Fireworks';
 import { DailyCaloriesData } from '../services/api';
 
 const NotesScreen = ({ navigation }: any) => {
-  const { authToken, userProfile } = useOnboarding();
+  const { authToken, userProfile, loadAuthToken } = useOnboarding();
   const { getNutritionByDate, dailyNutrition, isLoadingDate, errorByDate } = useNutrition();
   const { t } = useLanguage();
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [waterIntake, setWaterIntake] = useState(0); // миллилитры - начинаем с 0
-  const [waterGoal] = useState(2500); // цель в миллилитрах
+  const [waterGoal, setWaterGoal] = useState<number>(() => {
+    const profileWater = userProfile?.dailyWaterMl;
+    const parsed = Number(profileWater);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 2500; // цель в миллилитрах
+  });
   const [isLoadingWater, setIsLoadingWater] = useState(true); // состояние загрузки
   const [hasWorkout, setHasWorkout] = useState(true);
   const [showWaterModal, setShowWaterModal] = useState(false);
@@ -107,7 +111,7 @@ const NotesScreen = ({ navigation }: any) => {
 
   const isHealthPlatformSupported = Platform.OS === 'ios' || Platform.OS === 'android';
   const healthPlatformName =
-    Platform.OS === 'ios' ? 'Apple Health' : Platform.OS === 'android' ? 'Health Connect' : 'Health';
+    Platform.OS === 'ios' ? (t('notes.health.title') as string) : Platform.OS === 'android' ? (t('notes.health.titleAndroid') as string) : 'Health';
   const formatNumber = (value: number) => new Intl.NumberFormat('ru-RU').format(value);
   const formatDecimal = (value: number, fraction = 1) =>
     value.toLocaleString('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: fraction });
@@ -123,7 +127,7 @@ const NotesScreen = ({ navigation }: any) => {
 
     if (!isHealthPlatformSupported) {
       setHealthSummary(null);
-      setHealthError(`${healthPlatformName} недоступен на этой платформе`);
+      setHealthError(t('notes.health.errors.platformNotAvailable').replace('{platform}', healthPlatformName));
       setIsLoadingHealth(false);
       return;
     }
@@ -135,7 +139,7 @@ const NotesScreen = ({ navigation }: any) => {
       setHealthError(null);
     } else {
       setHealthSummary(null);
-      setHealthError(result.error || `Не удалось получить данные из ${healthPlatformName}`);
+      setHealthError(result.error || t('notes.health.errors.failedToGetData').replace('{platform}', healthPlatformName));
     }
     
     setIsLoadingHealth(false);
@@ -144,6 +148,17 @@ const NotesScreen = ({ navigation }: any) => {
   useEffect(() => {
     syncAppleHealth();
   }, [syncAppleHealth]);
+
+  // Обновляем цель по воде из профиля, чтобы не использовать хардкод
+  useEffect(() => {
+    const profileWater = userProfile?.dailyWaterMl;
+    const parsed = Number(profileWater);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setWaterGoal(parsed);
+    } else if (profileWater === undefined || profileWater === null) {
+      setWaterGoal(2500);
+    }
+  }, [userProfile?.dailyWaterMl]);
 
   // Загружаем гидратацию при смене даты
   useEffect(() => {
@@ -207,6 +222,13 @@ const NotesScreen = ({ navigation }: any) => {
     [t]
   );
 
+  const mealIcons: Record<MealType, any> = {
+    breakfast: require('../../assets/icons/morning.png'),
+    lunch: require('../../assets/icons/lunchtime.png'),
+    snack: require('../../assets/icons/perekus.png'),
+    dinner: require('../../assets/icons/night.png'),
+  };
+
   const loadDailyCalories = useCallback(async () => {
     if (!authToken) return;
 
@@ -227,6 +249,18 @@ const NotesScreen = ({ navigation }: any) => {
       setIsLoadingCalories(false);
     }
   }, [authToken]);
+
+  // Загружаем токен при инициализации, если его нет
+  useEffect(() => {
+    const ensureAuthToken = async () => {
+      if (!authToken) {
+        console.log('No authToken in context, loading from storage...');
+        const loadedToken = await loadAuthToken();
+        console.log('Token loaded:', !!loadedToken, 'Length:', loadedToken?.length || 0);
+      }
+    };
+    ensureAuthToken();
+  }, []);
 
   // Загружаем данные калорий при первой загрузке
   useEffect(() => {
@@ -371,12 +405,36 @@ const NotesScreen = ({ navigation }: any) => {
   };
 
   const loadWellnessData = async () => {
-    if (!authToken) return;
-
     setIsLoadingWellness(true);
     try {
       console.log('Loading wellness data for date:', dateKey);
-      const result = await apiService.getWellnessByDate(authToken, dateKey);
+      
+      // Попытка загрузить токен, если его нет
+      let token = authToken;
+      if (!token) {
+        console.log('NotesScreen: No authToken, attempting to load from storage...');
+        token = await loadAuthToken();
+        if (!token) {
+          console.error('❌ NotesScreen: Failed to load token from storage');
+          setWellnessData(null);
+          setWellnessDataCache((prev) => ({ ...prev, [dateKey]: null }));
+          setIsLoadingWellness(false);
+          return;
+        }
+      }
+
+      // Валидация токена
+      if (!token || typeof token !== 'string' || token.trim().length === 0) {
+        console.error('❌ NotesScreen: Invalid token format');
+        setWellnessData(null);
+        setWellnessDataCache((prev) => ({ ...prev, [dateKey]: null }));
+        setIsLoadingWellness(false);
+        return;
+      }
+
+      console.log('✅ NotesScreen: Token validated, length:', token.length);
+      
+      const result = await apiService.getWellnessByDate(token, dateKey);
 
       console.log('Wellness API result:', JSON.stringify(result, null, 2));
 
@@ -626,25 +684,25 @@ const NotesScreen = ({ navigation }: any) => {
                 {t('notes.addMeal')}
               </Text>
             ) : (
-              <Text style={styles.nutritionHint}>{t('notes.totalPerDay')}: {Math.round(nutritionTotals?.grams ?? 0)} г</Text>
+              <Text style={styles.nutritionHint}>{t('notes.totalPerDay')}: {Math.round(nutritionTotals?.grams ?? 0)} {t('notes.gramsUnit')}</Text>
             )}
           </View>
 
           <View style={styles.macrosRow}>
             <View style={styles.macroItem}>
               <Text style={styles.macroLabel}>{t('notes.proteins')}</Text>
-              <Text style={styles.macroValue}>{Math.round(totalNutrition.protein)}г</Text>
-              <Text style={styles.macroTarget}>из {nutritionTargets.protein}г</Text>
+              <Text style={styles.macroValue}>{Math.round(totalNutrition.protein)}{t('notes.gramsUnit')}</Text>
+              <Text style={styles.macroTarget}>из {nutritionTargets.protein}{t('notes.gramsUnit')}</Text>
             </View>
             <View style={styles.macroItem}>
               <Text style={styles.macroLabel}>{t('notes.fats')}</Text>
-              <Text style={styles.macroValue}>{Math.round(totalNutrition.fats)}г</Text>
-              <Text style={styles.macroTarget}>из {nutritionTargets.fats}г</Text>
+              <Text style={styles.macroValue}>{Math.round(totalNutrition.fats)}{t('notes.gramsUnit')}</Text>
+              <Text style={styles.macroTarget}>из {nutritionTargets.fats}{t('notes.gramsUnit')}</Text>
             </View>
             <View style={styles.macroItem}>
               <Text style={styles.macroLabel}>{t('notes.carbs')}</Text>
-              <Text style={styles.macroValue}>{Math.round(totalNutrition.carbs)}г</Text>
-              <Text style={styles.macroTarget}>из {nutritionTargets.carbs}г</Text>
+              <Text style={styles.macroValue}>{Math.round(totalNutrition.carbs)}{t('notes.gramsUnit')}</Text>
+              <Text style={styles.macroTarget}>из {nutritionTargets.carbs}{t('notes.gramsUnit')}</Text>
             </View>
           </View>
         </>
@@ -702,12 +760,12 @@ const NotesScreen = ({ navigation }: any) => {
           return (
             <View key={config.type} style={styles.mealPreviewBlock}>
               <View style={styles.mealPreviewHeader}>
-                <Text style={styles.mealEmoji}>{config.emoji}</Text>
+                <Image source={mealIcons[config.type]} style={[styles.mealIcon, config.type === 'lunch' && styles.mealIconLunch]} />
                 <Text style={styles.mealPreviewTitle}>{config.label}</Text>
                 <Text style={styles.mealPreviewSummary}>
                   {Math.round(
                     entries.reduce((sum, item) => sum + (item.calories || 0), 0)
-                  )} ккал
+                  )} {t('notes.caloriesChart.kcal')}
                 </Text>
               </View>
 
@@ -739,7 +797,7 @@ const NotesScreen = ({ navigation }: any) => {
                         </Text>
                       </TouchableOpacity>
                       <Text style={styles.mealPreviewMeta}>
-                        {Math.round(item.grams ?? 0)} г • 🥩 {Math.round(item.protein ?? 0)}г • 🥑 {Math.round(item.fat ?? 0)}г • 🍞 {Math.round(item.carbs ?? 0)}г
+                        {Math.round(item.grams ?? 0)} {t('notes.gramsUnit')} • 🥩 {Math.round(item.protein ?? 0)}{t('notes.gramsUnit')} • 🥑 {Math.round(item.fat ?? 0)}{t('notes.gramsUnit')} • 🍞 {Math.round(item.carbs ?? 0)}{t('notes.gramsUnit')}
                       </Text>
                     </View>
                   </View>
@@ -1249,6 +1307,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 10,
+  },
+  mealIcon: {
+    width: 30,
+    height: 30,
+    marginRight: 10,
+    resizeMode: 'contain',
+  },
+  mealIconLunch: {
+    width: 34,
+    height: 34,
   },
   mealEmoji: {
     fontSize: 26,

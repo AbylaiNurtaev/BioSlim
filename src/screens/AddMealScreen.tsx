@@ -123,7 +123,7 @@ const AddMealScreen = ({ navigation, route }: any) => {
         console.log('Image size (base64):', Math.round(base64data.length / 1024), 'KB');
         
         // Отправляем на анализ
-        const result = await apiService.analyzeFoodImage(authToken, base64data);
+        const result = await apiService.analyzeFoodImage(authToken, base64data, language as 'ru' | 'kz' | 'en');
         
         console.log('API Result:', result);
         

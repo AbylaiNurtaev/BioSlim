@@ -8,6 +8,7 @@ import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { apiService } from '../services/api';
 import { createWorkoutRequest } from '../utils/workoutMapper';
+import { useLanguage } from '../context/LanguageContext';
 
 interface WorkoutSurvey6ScreenProps {
   navigation: any;
@@ -18,27 +19,34 @@ type WorkoutFrequency = '1' | '2' | '3' | '4' | '5' | '6' | '7';
 
 const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) => {
   const { authToken, userProfile } = useOnboarding();
+  const { t } = useLanguage();
   const [selectedFrequency, setSelectedFrequency] = useState<WorkoutFrequency | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [generationProgress, setGenerationProgress] = useState('Начинаем генерацию...');
+  const [generationProgress, setGenerationProgress] = useState(
+    String(t('workoutSurvey.frequency.progressStart'))
+  );
   
   // Анимации для загрузки
   const loadingAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const frequencyOptions = [
-    { value: '1' as WorkoutFrequency, label: '1 раз в неделю', emoji: '💪' },
-    { value: '2' as WorkoutFrequency, label: '2 раза в неделю', emoji: '🏃' },
-    { value: '3' as WorkoutFrequency, label: '3 раза в неделю', emoji: '🔥' },
-    { value: '4' as WorkoutFrequency, label: '4 раза в неделю', emoji: '⚡' },
-    { value: '5' as WorkoutFrequency, label: '5 раз в неделю', emoji: '💥' },
-    { value: '6' as WorkoutFrequency, label: '6 раз в неделю', emoji: '🚀' },
-    { value: '7' as WorkoutFrequency, label: '7 раз в неделю', emoji: '🏋️' },
+    { value: '1' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.1'), emoji: '💪' },
+    { value: '2' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.2'), emoji: '🏃' },
+    { value: '3' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.3'), emoji: '🔥' },
+    { value: '4' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.4'), emoji: '⚡' },
+    { value: '5' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.5'), emoji: '💥' },
+    { value: '6' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.6'), emoji: '🚀' },
+    { value: '7' as WorkoutFrequency, label: t('workoutSurvey.frequency.options.7'), emoji: '🏋️' },
   ];
 
   // Анимация загрузки
   useEffect(() => {
     if (isGenerating) {
+      // Сбрасываем значения перед запуском
+      loadingAnim.setValue(0);
+      pulseAnim.setValue(1);
+
       // Вращение
       Animated.loop(
         Animated.timing(loadingAnim, {
@@ -63,8 +71,12 @@ const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) 
           }),
         ])
       ).start();
+    } else {
+      // Останавливаем анимации, если генерация завершена/прервана
+      loadingAnim.stopAnimation();
+      pulseAnim.stopAnimation();
     }
-  }, [isGenerating]);
+  }, [isGenerating, loadingAnim, pulseAnim]);
 
   const handleContinue = async () => {
     if (!selectedFrequency) return;
@@ -82,16 +94,96 @@ const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) 
 
     try {
       await AsyncStorage.setItem('workout_survey_data', JSON.stringify(surveyData));
-      // После выбора частоты и сохранения данных опроса
-      // всегда переходим на экран с новой красивой анимацией генерации
-      navigation.navigate('WorkoutSurveyComplete', {
-        ...route?.params,
-        workoutFrequency: parseInt(selectedFrequency, 10),
-      });
+      // Вместо перехода на отдельный экран генерации сразу запускаем генерацию здесь
+      await handleGenerateWorkout(surveyData);
     } catch (error: any) {
-      console.error('Error generating workout:', error);
+      console.error('Error saving workout survey data:', error);
       setIsGenerating(false);
       Alert.alert('Ошибка', error.message || 'Произошла ошибка при сохранении данных опроса');
+    }
+  };
+
+  // Генерация тренировки с анимацией (аналогично экрану трансформации тела: крутится иконка, размыт фон)
+  const handleGenerateWorkout = async (surveyDataOverride?: any) => {
+    const surveyData = surveyDataOverride || {
+      healthPermission: route?.params?.healthPermission ?? false,
+      workoutLocation: route?.params?.workoutLocation ?? null,
+      experienceLevel: route?.params?.fitnessLevel ?? route?.params?.experienceLevel ?? 3,
+      muscleGroups: route?.params?.muscleGroups ?? [],
+      equipment: route?.params?.equipment ?? [],
+      workoutFrequency: selectedFrequency ? parseInt(selectedFrequency, 10) : 3,
+      completedAt: new Date().toISOString(),
+    };
+
+    if (!authToken || !userProfile) {
+      Alert.alert(
+        String(t('workoutSurvey.frequency.errorTitle')),
+        String(t('workoutSurvey.frequency.authRequired'))
+      );
+      return;
+    }
+
+    try {
+      setIsGenerating(true);
+      setGenerationProgress(String(t('workoutSurvey.frequency.progressAnalyze')));
+
+      const workoutRequest = createWorkoutRequest(surveyData, userProfile);
+      console.log('Generating workout from survey6 with request:', workoutRequest);
+
+      const response = await apiService.generateWorkout(authToken, workoutRequest);
+      if (!response.success) {
+        console.log('Workout generation failed:', {
+          error: response.error,
+          message: response.message,
+          request: workoutRequest,
+        });
+      } else {
+        console.log('Workout generation success:', response.data);
+      }
+
+      if (response.success && response.data && response.data.workouts && response.data.workouts.length > 0) {
+        setGenerationProgress(String(t('workoutSurvey.frequency.progressForm')));
+
+        // Очищаем старый кэш недели и завершённых тренировок
+        try {
+          await AsyncStorage.removeItem('workout_week_data');
+          await AsyncStorage.removeItem('workout_week_timestamp');
+          await AsyncStorage.removeItem('completed_workouts');
+          // Сбрасываем флаг "нет программы", раз план успешно сгенерирован
+          await AsyncStorage.removeItem('workout_no_program');
+        } catch (cacheError) {
+          console.error('Failed to clear cached workout week from survey6:', cacheError);
+        }
+
+        // Сохраняем последний сгенерированный план (резерв)
+        await AsyncStorage.setItem('generated_workouts', JSON.stringify(response.data.workouts));
+
+        // Небольшая пауза, чтобы анимация доиграла красиво
+        setTimeout(() => {
+          setIsGenerating(false);
+          // После генерации сразу отправляем пользователя в раздел тренировок
+          const parentNavigator = navigation.getParent();
+          if (parentNavigator) {
+            parentNavigator.navigate('Main', { screen: 'Workouts' });
+          } else {
+            navigation.navigate('Main', { screen: 'Workouts' });
+          }
+        }, 1500);
+      } else {
+        console.error('Failed to generate workout from survey6:', response.error);
+        setIsGenerating(false);
+        Alert.alert(
+          String(t('workoutSurvey.frequency.errorTitle')),
+          response.error || String(t('workoutSurvey.frequency.errorGenerate'))
+        );
+      }
+    } catch (error: any) {
+      console.error('Error generating workout from survey6:', error);
+      setIsGenerating(false);
+      Alert.alert(
+        String(t('workoutSurvey.frequency.errorTitle')),
+        error.message || String(t('workoutSurvey.frequency.errorGenerate'))
+      );
     }
   };
 
@@ -125,7 +217,7 @@ const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) 
               <Text style={styles.loadingEmoji}>💪</Text>
             </LinearGradient>
           </Animated.View>
-          <Text style={styles.loadingText}>Генерируем тренировку...</Text>
+          <Text style={styles.loadingText}>{t('workoutSurvey.frequency.generating')}</Text>
           <Text style={styles.loadingSubtext}>{generationProgress}</Text>
         </BlurView>
       </Modal>
@@ -150,9 +242,9 @@ const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) 
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Сколько раз в неделю вы хотите тренироваться?</Text>
+          <Text style={styles.title}>{t('workoutSurvey.frequency.title')}</Text>
           <Text style={styles.subtitle}>
-            Выберите количество тренировок для вашей программы
+            {t('workoutSurvey.frequency.subtitle')}
           </Text>
         </View>
 
@@ -203,7 +295,11 @@ const WorkoutSurvey6Screen = ({ navigation, route }: WorkoutSurvey6ScreenProps) 
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
             >
-              <Text style={styles.continueButtonText}>Сгенерировать программу</Text>
+              <Text style={styles.continueButtonText}>
+                {isGenerating
+                  ? t('workoutSurvey.frequency.generating')
+                  : t('workoutSurvey.frequency.generateAction')}
+              </Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

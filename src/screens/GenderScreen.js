@@ -1,20 +1,30 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import GenderCard from '../components/GenderCard';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
-// Используем PNG изображения через require
-const manBg = require('../../assets/man.png');
-const womanBg = require('../../assets/woman.png');
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+// Используем изображения из gym_men и gym_women
+const manBg = require('../../assets/gym_men/back.png');
+const womanBg = require('../../assets/gym_women/back-bg.jpg');
 
 const GenderScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selectedGender, setSelectedGender] = useState(userData.gender);
+  const insets = useSafeAreaInsets();
+  
+  // Вычисляем доступную высоту для контента
+  const availableHeight = SCREEN_HEIGHT - insets.top - insets.bottom - 100; // 100 для NavBar и отступов
+  const isSmallScreen = SCREEN_HEIGHT < 800; // iPhone 16 Pro и меньше
+  
+  // Адаптивная высота карточек (уменьшена)
+  const cardHeight = isSmallScreen ? Math.floor((availableHeight - 200) / 2) : 200;
 
   const handleSelect = (gender) => {
     setSelectedGender(gender);
@@ -35,7 +45,10 @@ const GenderScreen = ({ navigation }) => {
       <ScrollView 
         style={styles.content} 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isSmallScreen && styles.scrollContentSmall
+        ]}
       >
         <View style={styles.headerContainer}>
           <Text style={styles.title}>{t('gender.title')}</Text>
@@ -53,6 +66,7 @@ const GenderScreen = ({ navigation }) => {
             image={manBg}
             selected={selectedGender === 'male'}
             onPress={() => handleSelect('male')}
+            cardHeight={cardHeight}
           />
           
           <GenderCard
@@ -63,13 +77,8 @@ const GenderScreen = ({ navigation }) => {
             image={womanBg}
             selected={selectedGender === 'female'}
             onPress={() => handleSelect('female')}
+            cardHeight={cardHeight}
           />
-        </View>
-
-        <View style={styles.infoContainer}>
-          <Text style={styles.infoText}>
-            {t('gender.info')}
-          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -90,7 +99,10 @@ const styles = StyleSheet.create({
   },
   headerContainer: { 
     marginTop: 32, 
-    marginBottom: 32 
+    marginBottom: 24 
+  },
+  scrollContentSmall: {
+    paddingBottom: 20,
   },
   title: { 
     fontSize: 34, 
@@ -107,20 +119,7 @@ const styles = StyleSheet.create({
   },
   cardsContainer: {
     width: '100%',
-  },
-  infoContainer: {
-    marginTop: 20,
-    padding: 16,
-    backgroundColor: '#f0f9ff',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#bfdbfe',
-  },
-  infoText: {
-    fontSize: 14,
-    color: '#1e40af',
-    textAlign: 'center',
-    lineHeight: 20,
+    alignSelf: 'flex-start',
   },
 });
 

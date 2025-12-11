@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, Dimensions
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
+import { useLanguage } from '../context/LanguageContext';
 
 interface WorkoutSurvey5ScreenProps {
   navigation: any;
@@ -13,89 +14,90 @@ type Equipment = 'dumbbells' | 'barbell' | 'kettlebells' | 'resistance_bands' | 
 
 const WorkoutSurvey5Screen = ({ navigation, route }: WorkoutSurvey5ScreenProps) => {
   const [selectedEquipment, setSelectedEquipment] = useState<Set<Equipment>>(new Set());
+  const { t } = useLanguage();
 
   const equipmentList = [
     {
       value: 'dumbbells' as Equipment,
-      title: 'Гантели',
+      title: t('workoutSurvey.equipment.items.dumbbells', 'Гантели'),
       image: require('../../assets/gym_set/dumbles.png'),
       gradient: ['#3B82F6', '#2563EB'],
     },
     {
       value: 'barbell' as Equipment,
-      title: 'Штанга',
+      title: t('workoutSurvey.equipment.items.barbell', 'Штанга'),
       image: require('../../assets/gym_set/Barbell.png'),
       gradient: ['#8B5CF6', '#7C3AED'],
     },
     {
       value: 'kettlebells' as Equipment,
-      title: 'Гири',
+      title: t('workoutSurvey.equipment.items.kettlebells', 'Гири'),
       image: require('../../assets/gym_set/Kettlebell.png'),
       gradient: ['#F59E0B', '#D97706'],
     },
     {
       value: 'resistance_bands' as Equipment,
-      title: 'Резинки спортивные',
+      title: t('workoutSurvey.equipment.items.resistance_bands', 'Резинки спортивные'),
       image: require('../../assets/gym_set/Resistance.png'),
       gradient: ['#10B981', '#059669'],
     },
     {
       value: 'pull_up_bar' as Equipment,
-      title: 'Турник',
+      title: t('workoutSurvey.equipment.items.pull_up_bar', 'Турник'),
       image: require('../../assets/gym_set/Pull Up.png'),
       gradient: ['#F43F5E', '#DC2626'],
     },
     {
       value: 'chair' as Equipment,
-      title: 'Стул',
+      title: t('workoutSurvey.equipment.items.chair', 'Стул'),
       image: require('../../assets/gym_set/chair.png'),
       gradient: ['#06B6D4', '#0891B2'],
     },
     {
       value: 'sofa' as Equipment,
-      title: 'Диван',
+      title: t('workoutSurvey.equipment.items.sofa', 'Диван'),
       image: require('../../assets/gym_set/sofa.png'),
       gradient: ['#EC4899', '#DB2777'],
     },
     {
       value: 'bag' as Equipment,
-      title: 'Сумка',
+      title: t('workoutSurvey.equipment.items.bag', 'Сумка'),
       image: require('../../assets/gym_set/bag.png'),
       gradient: ['#14B8A6', '#0D9488'],
     },
     {
       value: 'towel' as Equipment,
-      title: 'Полотенце',
+      title: t('workoutSurvey.equipment.items.towel', 'Полотенце'),
       image: require('../../assets/gym_set/polotence.png'),
       gradient: ['#A855F7', '#9333EA'],
     },
     {
       value: 'yoga_mat' as Equipment,
-      title: 'Коврик для йоги',
+      title: t('workoutSurvey.equipment.items.yoga_mat', 'Коврик для йоги'),
       image: require('../../assets/gym_set/Yoga.png'),
       gradient: ['#84CC16', '#65A30D'],
     },
     {
       value: 'jump_rope' as Equipment,
-      title: 'Скакалка',
+      title: t('workoutSurvey.equipment.items.jump_rope', 'Скакалка'),
       image: require('../../assets/gym_set/skakalka.png'),
       gradient: ['#F97316', '#EA580C'],
     },
     {
       value: 'roller' as Equipment,
-      title: 'Ролик',
+      title: t('workoutSurvey.equipment.items.roller', 'Ролик'),
       image: require('../../assets/gym_set/roller.png'),
       gradient: ['#6366F1', '#4F46E5'],
     },
     {
       value: 'wheel_roller' as Equipment,
-      title: 'Колесо для пресса',
+      title: t('workoutSurvey.equipment.items.wheel_roller', 'Колесо для пресса'),
       image: require('../../assets/gym_set/wheel roller.png'),
       gradient: ['#EF4444', '#DC2626'],
     },
     {
       value: 'bottle' as Equipment,
-      title: 'Бутылка',
+      title: t('workoutSurvey.equipment.items.bottle', 'Бутылка'),
       image: require('../../assets/gym_set/bottle.png'),
       gradient: ['#06B6D4', '#0891B2'],
     },
@@ -146,7 +148,7 @@ const WorkoutSurvey5Screen = ({ navigation, route }: WorkoutSurvey5ScreenProps) 
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Какой инвентарь у вас есть?</Text>
+          <Text style={styles.title}>{t('workoutSurvey.equipment.title', 'Какой инвентарь у вас есть?')}</Text>
         </View>
 
         <View style={styles.optionsContainer}>
@@ -204,7 +206,7 @@ const WorkoutSurvey5Screen = ({ navigation, route }: WorkoutSurvey5ScreenProps) 
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
             >
-              <Text style={styles.continueButtonText}>Продолжить</Text>
+              <Text style={styles.continueButtonText}>{t('workoutSurvey.common.continue', 'Продолжить')}</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

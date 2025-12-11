@@ -29,9 +29,6 @@ interface BodyTransformScreenProps {
   route?: any;
 }
 
-const ITEM_WIDTH = 44;
-const SLIDER_PADDING = SCREEN_WIDTH / 2 - ITEM_WIDTH / 2;
-
 const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) => {
   const { authToken, userProfile } = useOnboarding();
   const { t } = useLanguage();
@@ -39,6 +36,7 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [targetWeight, setTargetWeight] = useState(currentWeight);
+  const [goalChoice, setGoalChoice] = useState<'gain' | 'lose' | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -58,7 +56,13 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
   };
 
   const limits = getWeightLimits(currentWeight);
-  const weightDelta = targetWeight - currentWeight;
+  const weightDelta = 0; // убираем фиксированную разницу, трансформация без смещения по весу
+
+  const isFemale =
+    userProfile?.gender &&
+    (userProfile.gender.toLowerCase().includes('жен') || userProfile.gender.toLowerCase() === 'female');
+  const activeColor = isFemale ? '#F472B6' : '#F97316';
+  const activeColorDark = isFemale ? '#EC4899' : '#EA580C';
 
   const processImage = async (uri: string) => {
     try {
@@ -148,8 +152,8 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
       return;
     }
 
-    if (Math.abs(weightDelta) < 1) {
-      Alert.alert(t('bodyTransform.error'), t('bodyTransform.errorSameWeight'));
+    if (!goalChoice) {
+      Alert.alert(t('bodyTransform.error'), t('bodyTransform.errorNoGoal'));
       return;
     }
 
@@ -234,9 +238,8 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
       // Если сервер требует с префиксом, можно вернуть base64data
       const apiResult = await apiService.transformBody(authToken, {
         imageBase64: base64ToSend, // Отправляем только чистый base64
-        currentWeight,
-        weightDelta,
-        style: 'реалистичная фотография, мягкий свет',
+        goal: goalChoice === 'gain' ? '+' : '-',
+        style: t('bodyTransform.apiStyle'),
       });
 
       console.log('Body Transform API Response:', apiResult);
@@ -248,9 +251,9 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
           originalImage: selectedImage,
           transformedImage: apiResult.data.data,
           currentWeight,
-          targetWeight,
-          weightDelta: apiResult.data.meta.deltaKg,
-          direction: apiResult.data.meta.direction,
+          targetWeight: currentWeight,
+          weightDelta: apiResult.data.meta?.deltaKg ?? 0,
+          direction: apiResult.data.meta?.direction ?? goalChoice,
         });
       } else {
         console.warn('Body transform: no image in response or request failed', apiResult);
@@ -267,41 +270,8 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
     }
   };
 
-  const generateWeightMarks = () => {
-    const marks = [];
-    for (let i = limits.min; i <= limits.max; i += 1) {
-      marks.push(i);
-    }
-    return marks;
-  };
-
-  const weightMarks = generateWeightMarks();
-  const currentIndex = weightMarks.indexOf(currentWeight);
-
-  useEffect(() => {
-    if (currentIndex >= 0) {
-      requestAnimationFrame(() => {
-        scrollViewRef.current?.scrollTo({
-          x: currentIndex * ITEM_WIDTH,
-          animated: false,
-        });
-      });
-    }
-  }, [currentIndex]);
-
-  const handleWheelScroll = (event: any) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const index = Math.round(offsetX / ITEM_WIDTH);
-    const clampedIndex = Math.max(0, Math.min(weightMarks.length - 1, index));
-    const newWeight = weightMarks[clampedIndex];
-
-    if (newWeight !== targetWeight) {
-      setTargetWeight(newWeight);
-      if (newWeight !== lastVibratedWeight.current) {
-        Vibration.vibrate(8);
-        lastVibratedWeight.current = newWeight;
-      }
-    }
+  const handleSelectGoal = (goal: 'gain' | 'lose') => {
+    setGoalChoice(goal);
   };
 
   return (
@@ -327,6 +297,15 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
         <Text style={styles.subtitle}>
           {t('bodyTransform.subtitle')}
         </Text>
+
+        <View style={styles.weightInfoCard}>
+          <Text style={styles.weightInfoText}>
+            {t('bodyTransform.currentWeightLabel')}: {currentWeight} {t('bodyTransform.weightUnit')}
+          </Text>
+          <Text style={styles.weightInfoTextSecondary}>
+            {t('bodyTransform.goalPrompt')}
+          </Text>
+        </View>
 
         {/* Фото */}
         <View style={styles.imageSection}>
@@ -390,89 +369,78 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
           )}
         </View>
 
-        {/* Рулетка выбора веса */}
-        <View style={styles.wheelSection}>
-          <Text style={styles.wheelLabel}>{t('bodyTransform.desiredWeight')}</Text>
-          <View style={styles.wheelContainer}>
-            <Text style={styles.targetWeightDisplay}>{targetWeight} кг</Text>
-            {weightDelta !== 0 && (
-              <Text style={[
-                styles.deltaText,
-                weightDelta > 0 ? styles.deltaPositive : styles.deltaNegative
-              ]}>
-                {weightDelta > 0 ? '+' : ''}{weightDelta} кг
-              </Text>
-            )}
-          </View>
-
-          {/* Слайдер-рулетка */}
-          <View style={styles.sliderContainer}>
-            <ScrollView
-              ref={scrollViewRef}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.sliderContent}
-              snapToInterval={ITEM_WIDTH}
-              decelerationRate="fast"
-              onScroll={handleWheelScroll}
-              scrollEventThrottle={16}
+        {/* Выбор цели трансформации */}
+        <View style={styles.goalSection}>
+          <View style={styles.goalRow}>
+            <TouchableOpacity
+              style={[
+                styles.goalButton,
+                goalChoice === 'gain' && { backgroundColor: activeColor, borderColor: activeColor },
+              ]}
+              activeOpacity={0.85}
+              onPress={() => handleSelectGoal('gain')}
             >
-              {weightMarks.map((weight) => {
-                const isSelected = weight === targetWeight;
-                const isCurrent = weight === currentWeight;
-                return (
-                  <View
-                    key={weight}
-                    style={styles.markContainer}
-                  >
-                    <View style={[
-                      styles.mark,
-                      isCurrent && styles.markCurrent,
-                      isSelected && styles.markSelected,
-                    ]} />
-                    <Text style={[
-                      styles.markText,
-                      isSelected && styles.markTextSelected,
-                    ]}>
-                      {weight}
-                    </Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
-            <View style={styles.centerIndicator} pointerEvents="none" />
-          </View>
+              <Text
+                style={[
+                  styles.goalButtonText,
+                  goalChoice === 'gain' && styles.goalButtonTextActive,
+                ]}
+              >
+                {t('bodyTransform.gainMuscle') || 'Набрать массу'}
+              </Text>
+            </TouchableOpacity>
 
-          {/* Подсказка */}
-          <Text style={styles.rangeHint}>
-            {t('bodyTransform.rangeHint').replace('{min}', limits.min.toString()).replace('{max}', limits.max.toString())}
-          </Text>
+            <TouchableOpacity
+              style={[
+                styles.goalButton,
+                goalChoice === 'lose' && { backgroundColor: activeColor, borderColor: activeColor },
+              ]}
+              activeOpacity={0.85}
+              onPress={() => handleSelectGoal('lose')}
+            >
+              <Text
+                style={[
+                  styles.goalButtonText,
+                  goalChoice === 'lose' && styles.goalButtonTextActive,
+                ]}
+              >
+                {t('bodyTransform.loseWeight') || 'Похудеть'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Кнопка трансформации */}
-        <TouchableOpacity
-          style={[styles.transformButton, (!selectedImage || weightDelta === 0 || isGenerating) && styles.transformButtonDisabled]}
-          onPress={handleTransform}
-          disabled={!selectedImage || weightDelta === 0 || isLoading || isGenerating}
-          activeOpacity={0.8}
-        >
-          <LinearGradient
-            colors={(!selectedImage || weightDelta === 0 || isGenerating) ? ['#9CA3AF', '#6B7280'] : ['#EB6C3E', '#EA580C']}
-            style={styles.transformButtonGradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
+        <View style={{ marginTop: 12, marginBottom: 24 }}>
+          <TouchableOpacity
+            style={[
+              styles.transformButton,
+              (!selectedImage || isGenerating || !goalChoice) && styles.transformButtonDisabled,
+            ]}
+            onPress={handleTransform}
+            disabled={!selectedImage || isLoading || isGenerating || !goalChoice}
+            activeOpacity={0.85}
           >
-            {isGenerating ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : isLoading ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.transformButtonText}>
-                {t('bodyTransform.createTransform')}
-              </Text>
-            )}
-          </LinearGradient>
-        </TouchableOpacity>
+            <LinearGradient
+              colors={
+                !selectedImage || isGenerating
+                  ? ['#9CA3AF', '#6B7280']
+                  : [activeColor, activeColorDark]
+              }
+              style={styles.transformButtonGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+            >
+              {isGenerating || isLoading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.transformButtonText}>
+                  {t('bodyTransform.createTransform')}
+                </Text>
+              )}
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -531,9 +499,28 @@ const styles = StyleSheet.create({
     subtitle: {
       fontSize: 16,
       color: COLORS.textLight,
-      marginBottom: 32,
+    marginBottom: 18,
       lineHeight: 24,
     },
+  weightInfoCard: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.04)',
+    marginBottom: 16,
+  },
+  weightInfoText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 6,
+  },
+  weightInfoTextSecondary: {
+    fontSize: 14,
+    color: COLORS.textLight,
+    lineHeight: 20,
+  },
     imageSection: {
       marginBottom: 32,
       position: 'relative', // Для позиционирования overlay
@@ -582,94 +569,33 @@ const styles = StyleSheet.create({
       fontWeight: '600',
       color: COLORS.text,
     },
-    wheelSection: {
-      marginBottom: 32,
-    },
-    wheelLabel: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: COLORS.text,
-      marginBottom: 16,
-    },
-    wheelContainer: {
-      alignItems: 'center',
+    goalSection: {
       marginBottom: 24,
     },
-    targetWeightDisplay: {
-      fontSize: 72,
-      fontWeight: '900',
-      color: '#000000',
-      letterSpacing: -3,
-      lineHeight: 72,
+    goalRow: {
+      flexDirection: 'row',
+      gap: 12,
+      marginBottom: 4,
     },
-    deltaText: {
-      fontSize: 24,
-      fontWeight: '700',
-      marginTop: 8,
-    },
-    deltaPositive: {
-      color: '#10B981',
-    },
-    deltaNegative: {
-      color: '#EB6C3E',
-    },
-    sliderContainer: {
-      height: 110,
-      marginBottom: 16,
-      position: 'relative',
-    },
-    sliderContent: {
-      paddingHorizontal: SLIDER_PADDING,
-      alignItems: 'center',
-    },
-    markContainer: {
-      width: ITEM_WIDTH,
+    goalButton: {
+      flex: 1,
+      borderWidth: 1,
+      borderColor: 'rgba(65,77,84,0.15)',
+      borderRadius: 14,
+      paddingVertical: 14,
+      paddingHorizontal: 12,
+      backgroundColor: '#F8F9FB',
       alignItems: 'center',
       justifyContent: 'center',
     },
-    mark: {
-      width: 2,
-      height: 24,
-      backgroundColor: '#9CA3AF',
-      marginBottom: 8,
-    },
-    markSelected: {
-      height: 56,
-      width: 4,
-      backgroundColor: '#EB6C3E',
-    },
-    markCurrent: {
-      backgroundColor: '#3B82F6',
-      height: 30,
-    },
-    markText: {
-      fontSize: 12,
-      color: COLORS.textLight,
-    },
-    markTextSelected: {
+    goalButtonText: {
       fontSize: 14,
       fontWeight: '700',
-      color: '#EB6C3E',
-    },
-    centerIndicator: {
-      position: 'absolute',
-      top: 0,
-      bottom: 26,
-      width: 4,
-      borderRadius: 2,
-      backgroundColor: '#FFFFFF',
-      left: '50%',
-      marginLeft: -2,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.2,
-      shadowRadius: 4,
-      elevation: 4,
-    },
-    rangeHint: {
-      fontSize: 14,
-      color: COLORS.textLight,
+      color: COLORS.text,
       textAlign: 'center',
+    },
+    goalButtonTextActive: {
+      color: '#FFFFFF',
     },
     transformButton: {
       width: '100%',

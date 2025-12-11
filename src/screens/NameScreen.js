@@ -1,20 +1,28 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Dimensions, ScrollView } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
+import { isVerySmallScreen, scaleHeight, scaleFont } from '../utils/responsive';
+
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const NameScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [name, setName] = useState(userData.name);
+  const [isFocused, setIsFocused] = useState(false);
+  const insets = useSafeAreaInsets();
+  const isVerySmall = isVerySmallScreen();
 
   const handleNext = () => {
     updateUserData('name', name);
     navigation.navigate('Gender');
   };
+
+  const showButton = isFocused || name;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -27,30 +35,44 @@ const NameScreen = ({ navigation }) => {
       <KeyboardAvoidingView 
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.content}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
-        <View style={styles.headerContainer}>
-          <Text style={styles.title}>{t('name.title')}</Text>
-          <Text style={styles.subtitle}>{t('name.subtitle')}</Text>
-        </View>
-
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.input}
-            placeholder={t('name.placeholder')}
-            placeholderTextColor={COLORS.textLight}
-            value={name}
-            onChangeText={setName}
-            autoFocus
-          />
-        </View>
-
-        <TouchableOpacity
-          style={[styles.button, !name && styles.buttonDisabled]}
-          onPress={handleNext}
-          disabled={!name}
+        <ScrollView 
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.buttonText}>{t('name.nextButton')}</Text>
-        </TouchableOpacity>
+          <View style={[styles.headerContainer, isVerySmall && styles.headerContainerSmall]}>
+            <Text style={styles.title}>{t('name.title')}</Text>
+            <Text style={styles.subtitle}>{t('name.subtitle')}</Text>
+          </View>
+
+          <View style={[styles.inputContainer, isVerySmall && styles.inputContainerSmall]}>
+            <TextInput
+              style={styles.input}
+              placeholder={t('name.placeholder')}
+              placeholderTextColor={COLORS.textLight}
+              value={name}
+              onChangeText={setName}
+              onFocus={() => setIsFocused(true)}
+              onBlur={() => setIsFocused(false)}
+            />
+          </View>
+
+          <View style={[styles.buttonContainer, isVerySmall && styles.buttonContainerSmall]}>
+            <TouchableOpacity
+              style={[
+                styles.button, 
+                !name && !isFocused && styles.buttonDisabled,
+                isFocused && styles.buttonFocused
+              ]}
+              onPress={handleNext}
+              disabled={!name}
+            >
+              <Text style={styles.buttonText}>{t('name.nextButton')}</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -63,12 +85,21 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: 24,
-    justifyContent: 'space-between',
-    paddingBottom: 40,
+    paddingTop: 40,
+    paddingBottom: 100,
+    minHeight: '100%',
   },
   headerContainer: {
-    marginTop: 40,
+    marginTop: 0,
+    marginBottom: 0,
+  },
+  headerContainerSmall: {
+    marginTop: 0,
+    marginBottom: 0,
   },
   title: {
     fontSize: 32,
@@ -83,6 +114,13 @@ const styles = StyleSheet.create({
   inputContainer: {
     flex: 1,
     justifyContent: 'center',
+    marginBottom: 0,
+  },
+  inputContainerSmall: {
+    flex: 0,
+    justifyContent: 'center',
+    marginBottom: 0,
+    minHeight: 200,
   },
   input: {
     fontSize: 18,
@@ -91,16 +129,26 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: COLORS.text,
   },
+  buttonContainer: {
+    paddingBottom: 20,
+  },
+  buttonContainerSmall: {
+    paddingBottom: Math.max(20, scaleHeight(20)),
+  },
   button: {
     backgroundColor: COLORS.primary,
     height: 56,
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
+    opacity: 0.3,
   },
   buttonDisabled: {
     backgroundColor: COLORS.textLight,
-    opacity: 0.5,
+    opacity: 0.3,
+  },
+  buttonFocused: {
+    opacity: 1,
   },
   buttonText: {
     fontSize: 18,

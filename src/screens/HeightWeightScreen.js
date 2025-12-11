@@ -1,16 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TextInput } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import NavBar from '../components/NavBar';
 import ModernInput from '../components/ModernInput';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
+import { isVerySmallScreen, scaleHeight } from '../utils/responsive';
 
 const HeightWeightScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t, language } = useLanguage();
   const isEnglish = language === 'en';
+  const insets = useSafeAreaInsets();
+  const isVerySmall = isVerySmallScreen();
   
   // Для английского: рост в футах/дюймах, вес в фунтах
   // Для остальных: рост в см, вес в кг
@@ -90,45 +94,22 @@ const HeightWeightScreen = ({ navigation }) => {
     // Сохраняем в см и кг для API
     updateUserData('height', heightForAPI);
     updateUserData('weight', weightForAPI);
-    navigation.navigate('Goal');
+    navigation.navigate('BMI');
   };
+  
+  // Получаем пол пользователя для цвета кнопки
+  const gender = userData.gender || 'мужской';
+  const isMale = gender === 'мужской' || gender === 'male';
+  
+  // Цвета градиента в зависимости от пола
+  const buttonGradientColors = isMale 
+    ? ['#FF6B35', '#F7931E'] // Оранжевый для мужчин
+    : ['#EC4899', '#DB2777']; // Розовый для женщин
 
   // Валидация для английского и других языков
   const isValid = isEnglish
     ? (heightFeet && heightInches && parseFloat(heightFeet) > 0 && parseFloat(heightInches) >= 0 && parseFloat(heightInches) < 12 && weightLbs && parseFloat(weightLbs) > 0)
     : (height && weight && parseFloat(height) > 0 && parseFloat(weight) > 0);
-
-  // Расчет BMI для показа (всегда в метрической системе)
-  const getBMI = () => {
-    let heightInCm, weightInKg;
-
-    if (isEnglish) {
-      if (!heightFeet || !heightInches || !weightLbs) return null;
-      heightInCm = convertFeetInchesToCm(heightFeet, heightInches);
-      weightInKg = parseFloat(convertLbsToKg(weightLbs));
-    } else {
-      if (!height || !weight) return null;
-      heightInCm = parseFloat(height);
-      weightInKg = parseFloat(weight);
-    }
-
-    if (!heightInCm || !weightInKg || heightInCm <= 0 || weightInKg <= 0) return null;
-    
-    const heightInMeters = heightInCm / 100;
-    const bmi = weightInKg / (heightInMeters * heightInMeters);
-    return bmi.toFixed(1);
-  };
-
-  const getBMICategory = (bmi) => {
-    if (!bmi) return null;
-    if (bmi < 18.5) return { text: t('heightWeight.underweight'), color: '#3b82f6' };
-    if (bmi < 25) return { text: t('heightWeight.normal'), color: '#10b981' };
-    if (bmi < 30) return { text: t('heightWeight.overweight'), color: '#f59e0b' };
-    return { text: t('heightWeight.obesity'), color: '#ef4444' };
-  };
-
-  const bmi = getBMI();
-  const bmiCategory = getBMICategory(bmi);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -146,6 +127,7 @@ const HeightWeightScreen = ({ navigation }) => {
         <ScrollView 
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
         >
           <View style={styles.headerContainer}>
             <Text style={styles.title}>{t('heightWeight.title')}</Text>
@@ -224,37 +206,26 @@ const HeightWeightScreen = ({ navigation }) => {
             )}
           </View>
 
-          {bmi && bmiCategory && (
-            <View style={[styles.bmiContainer, { borderColor: bmiCategory.color }]}>
-              <View style={styles.bmiHeader}>
-                <Text style={styles.bmiLabel}>{t('heightWeight.bmiLabel')}</Text>
-              </View>
-              <View style={styles.bmiContent}>
-                <Text style={[styles.bmiValue, { color: bmiCategory.color }]}>{bmi}</Text>
-                <View style={[styles.bmiCategory, { backgroundColor: bmiCategory.color }]}>
-                  <Text style={styles.bmiCategoryText}>{bmiCategory.text}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          <View style={styles.infoContainer}>
-            <Text style={styles.infoIcon}>💡</Text>
-            <Text style={styles.infoText}>
-              {t('heightWeight.info')}
-            </Text>
-          </View>
         </ScrollView>
 
-        <TouchableOpacity
-          style={[styles.button, !isValid && styles.buttonDisabled]}
-          onPress={handleNext}
-          disabled={!isValid}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.buttonText}>{t('heightWeight.continue')}</Text>
-          <Text style={styles.buttonEmoji}>→</Text>
-        </TouchableOpacity>
+        <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
+          <TouchableOpacity
+            style={[styles.button, !isValid && styles.buttonDisabled]}
+            onPress={handleNext}
+            disabled={!isValid}
+            activeOpacity={0.9}
+          >
+            <LinearGradient
+              colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.buttonGradient}
+            >
+              <Text style={styles.buttonText}>{t('heightWeight.continue')}</Text>
+              <Text style={styles.buttonEmoji}>→</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -270,11 +241,19 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 24,
-    paddingBottom: 20,
+    paddingBottom: 100,
   },
   headerContainer: {
     marginTop: 32,
     marginBottom: 32,
+  },
+  buttonWrapper: {
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+    paddingTop: 8,
+  },
+  buttonWrapperSmall: {
+    paddingBottom: 16,
   },
   title: {
     fontSize: 34,
@@ -291,45 +270,6 @@ const styles = StyleSheet.create({
   },
   inputsContainer: {
     marginBottom: 24,
-  },
-  bmiContainer: {
-    backgroundColor: '#fefefe',
-    borderRadius: 20,
-    padding: 24,
-    marginBottom: 24,
-    borderWidth: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
-  },
-  bmiHeader: {
-    marginBottom: 16,
-  },
-  bmiLabel: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#6b7280',
-  },
-  bmiContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  bmiValue: {
-    fontSize: 48,
-    fontWeight: '800',
-  },
-  bmiCategory: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  bmiCategoryText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   infoContainer: {
     flexDirection: 'row',
@@ -352,30 +292,32 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   button: {
-    flexDirection: 'row',
-    backgroundColor: '#3b82f6',
-    height: 60,
     borderRadius: 30,
-    justifyContent: 'center',
-    alignItems: 'center',
+    overflow: 'hidden',
     marginHorizontal: 24,
     marginBottom: 24,
-    shadowColor: '#3b82f6',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 4,
   },
   buttonDisabled: {
-    backgroundColor: '#d1d5db',
-    opacity: 0.6,
     shadowOpacity: 0.1,
+  },
+  buttonGradient: {
+    height: 60,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 18,
   },
   buttonText: {
     fontSize: 18,
     fontWeight: '700',
     color: '#FFFFFF',
     marginRight: 8,
+    letterSpacing: 0.5,
   },
   buttonEmoji: {
     fontSize: 20,

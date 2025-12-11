@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check } from 'lucide-react-native'; 
 import { useOnboarding } from '../context/OnboardingContext';
+import { useLanguage } from '../context/LanguageContext';
 
 // Обновленные константы цветов
 const COLORS = {
@@ -165,24 +166,25 @@ const MuscleCard = React.memo(({ group, isSelected, onToggle }: MuscleCardProps)
 const WorkoutSurvey4Screen = ({ navigation, route }: WorkoutSurvey4ScreenProps) => {
   const [selectedGroups, setSelectedGroups] = useState<Set<MuscleGroup>>(new Set());
   const { userProfile, userData } = useOnboarding();
+  const { t } = useLanguage();
 
   const gender = userProfile?.gender || userData?.gender || 'мужской';
   const isMale = gender === 'мужской' || gender === 'male';
 
   const muscleGroups = isMale ? [
-    { value: 'chest' as MuscleGroup, title: 'Грудь', background: require('../../assets/gym_men/breasts.png') },
-    { value: 'back' as MuscleGroup, title: 'Спина', background: require('../../assets/gym_men/back.png') },
-    { value: 'shoulders' as MuscleGroup, title: 'Плечи', background: require('../../assets/gym_men/shoulders.png') },
-    { value: 'legs' as MuscleGroup, title: 'Ноги', background: require('../../assets/gym_men/legs.png') },
-    { value: 'arms' as MuscleGroup, title: 'Руки', background: require('../../assets/gym_men/hands.png') },
-    { value: 'abs' as MuscleGroup, title: 'Пресс', background: require('../../assets/gym_men/abs.png') },
+    { value: 'chest' as MuscleGroup, title: t('workoutSurvey.muscles.groups.chest.title', 'Грудь'), background: require('../../assets/gym_men/breasts.png') },
+    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина'), background: require('../../assets/gym_men/back.png') },
+    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи'), background: require('../../assets/gym_men/shoulders.png') },
+    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги'), background: require('../../assets/gym_men/legs.png') },
+    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки'), background: require('../../assets/gym_men/hands.png') },
+    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс'), background: require('../../assets/gym_men/abs.png') },
   ] : [
-    { value: 'back' as MuscleGroup, title: 'Спина', subtitle: 'Широчайшие, ромбовидные', image: require('../../assets/gym_women/back.png'), background: require('../../assets/gym_women/back-bg.jpg') },
-    { value: 'shoulders' as MuscleGroup, title: 'Плечи', subtitle: 'Дельты, трапеции', image: require('../../assets/gym_women/shoulder.png'), background: require('../../assets/gym_women/shoulder-bg.jpg') },
-    { value: 'arms' as MuscleGroup, title: 'Руки', subtitle: 'Бицепс, трицепс', image: require('../../assets/gym_women/hands.png'), background: require('../../assets/gym_women/hands-bg.png') },
-    { value: 'legs' as MuscleGroup, title: 'Ноги', subtitle: 'Квадрицепс, бицепс бедра', image: require('../../assets/gym_women/legs.png'), background: require('../../assets/gym_women/legs-bg.jpg') },
-    { value: 'glutes' as MuscleGroup, title: 'Ягодицы', subtitle: 'Большая, средняя ягодичная', image: require('../../assets/gym_women/popa.png'), background: require('../../assets/gym_women/popa-bg.png') },
-    { value: 'abs' as MuscleGroup, title: 'Пресс', subtitle: 'Прямая, косые мышцы', image: require('../../assets/gym_women/abs.png'), background: require('../../assets/gym_women/abs-bg.png') },
+    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина'), subtitle: t('workoutSurvey.muscles.groups.back.subtitle', 'Широчайшие, ромбовидные'), image: require('../../assets/gym_women/back.png'), background: require('../../assets/gym_women/back-bg.jpg') },
+    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи'), subtitle: t('workoutSurvey.muscles.groups.shoulders.subtitle', 'Дельты, трапеции'), image: require('../../assets/gym_women/shoulder.png'), background: require('../../assets/gym_women/shoulder-bg.jpg') },
+    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки'), subtitle: t('workoutSurvey.muscles.groups.arms.subtitle', 'Бицепс, трицепс'), image: require('../../assets/gym_women/hands.png'), background: require('../../assets/gym_women/hands-bg.png') },
+    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги'), subtitle: t('workoutSurvey.muscles.groups.legs.subtitle', 'Квадрицепс, бицепс бедра'), image: require('../../assets/gym_women/legs.png'), background: require('../../assets/gym_women/legs-bg.jpg') },
+    { value: 'glutes' as MuscleGroup, title: t('workoutSurvey.muscles.groups.glutes.title', 'Ягодицы'), subtitle: t('workoutSurvey.muscles.groups.glutes.subtitle', 'Большая, средняя ягодичная'), image: require('../../assets/gym_women/popa.png'), background: require('../../assets/gym_women/popa-bg.png') },
+    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс'), subtitle: t('workoutSurvey.muscles.groups.abs.subtitle', 'Прямая, косые мышцы'), image: require('../../assets/gym_women/abs.png'), background: require('../../assets/gym_women/abs-bg.png') },
   ];
 
   const toggleGroup = useCallback((group: MuscleGroup) => {
@@ -199,15 +201,17 @@ const WorkoutSurvey4Screen = ({ navigation, route }: WorkoutSurvey4ScreenProps) 
 
   const handleContinue = () => {
     if (selectedGroups.size > 0) {
-      navigation.navigate(
+      // Для домашних/уличных тренировок переходим к выбору инвентаря,
+      // для зала — сразу к выбору частоты, а дальше к генерации
+      const nextScreen =
         route?.params?.workoutLocation === 'home' || route?.params?.workoutLocation === 'outdoor'
           ? 'WorkoutSurvey5'
-          : 'WorkoutSurveyComplete',
-        {
-          ...route?.params,
-          muscleGroups: Array.from(selectedGroups),
-        }
-      );
+          : 'WorkoutSurvey6';
+
+      navigation.navigate(nextScreen, {
+        ...route?.params,
+        muscleGroups: Array.from(selectedGroups),
+      });
     }
   };
 
@@ -228,7 +232,7 @@ const WorkoutSurvey4Screen = ({ navigation, route }: WorkoutSurvey4ScreenProps) 
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.title}>Какие группы мышц хотите прокачать?</Text>
+        <Text style={styles.title}>{t('workoutSurvey.muscles.title', 'Какие группы мышц хотите прокачать?')}</Text>
 
         <View style={styles.muscleGroupsContainer}>
           {muscleGroups.map((group) => (
@@ -255,7 +259,7 @@ const WorkoutSurvey4Screen = ({ navigation, route }: WorkoutSurvey4ScreenProps) 
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
             >
-              <Text style={styles.continueButtonText}>Продолжить</Text>
+              <Text style={styles.continueButtonText}>{t('workoutSurvey.common.continue', 'Продолжить')}</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

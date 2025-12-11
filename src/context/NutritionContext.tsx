@@ -56,7 +56,7 @@ interface NutritionProviderProps {
 }
 
 export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }) => {
-  const { authToken } = useOnboarding();
+  const { authToken, loadAuthToken } = useOnboarding();
 
   const [dailyNutrition, setDailyNutrition] = useState<
     Record<string, NutritionDailyData | null | undefined>
@@ -82,8 +82,22 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
 
   const getNutritionByDate = useCallback(
     async (date: string, force = false): Promise<NutritionDailyData | null> => {
-      if (!authToken) {
-        setErrorsByDate((prev) => ({ ...prev, [date]: 'Требуется авторизация' }));
+      // Попытка загрузить токен, если его нет
+      let token = authToken;
+      if (!token) {
+        console.log('NutritionContext: No authToken, attempting to load from storage...');
+        token = await loadAuthToken();
+        if (!token) {
+          console.error('NutritionContext: Failed to load token from storage');
+          setErrorsByDate((prev) => ({ ...prev, [date]: 'Требуется авторизация' }));
+          return null;
+        }
+      }
+
+      // Валидация токена
+      if (!token || typeof token !== 'string' || token.trim().length === 0) {
+        console.error('NutritionContext: Invalid token format');
+        setErrorsByDate((prev) => ({ ...prev, [date]: 'Неверный токен авторизации' }));
         return null;
       }
 
@@ -96,7 +110,8 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
       setErrorsByDate((prev) => ({ ...prev, [date]: null }));
 
       try {
-        const response = await apiService.getNutritionByDate(authToken, date);
+        console.log('NutritionContext: Requesting nutrition data for date:', date, 'Token length:', token.length);
+        const response = await apiService.getNutritionByDate(token, date);
 
         if (response.success) {
           const normalized = ensureMealStructure(response.data ?? null);
@@ -118,7 +133,7 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
 
       return null;
     },
-    [authToken, dailyNutrition, ensureMealStructure]
+    [authToken, dailyNutrition, ensureMealStructure, loadAuthToken]
   );
 
   const refreshDate = useCallback(
@@ -243,6 +258,17 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
     setDailyNutrition({});
     setErrorsByDate({});
     setLoadingDates({});
+  }, []);
+
+  // Загружаем токен при инициализации, если его нет
+  useEffect(() => {
+    const ensureAuthToken = async () => {
+      if (!authToken) {
+        console.log('NutritionContext: No authToken, loading from storage...');
+        await loadAuthToken();
+      }
+    };
+    ensureAuthToken();
   }, []);
 
   useEffect(() => {

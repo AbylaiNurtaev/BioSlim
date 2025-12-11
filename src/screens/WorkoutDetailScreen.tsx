@@ -23,6 +23,22 @@ import { SkeletonLoader } from '../components/SkeletonLoader';
 import { capitalizeFirst, shouldShowEquipment } from '../utils/textFormatter';
 import { useLanguage } from '../context/LanguageContext';
 import EmojiFireworks from '../components/EmojiFireworks';
+import {
+  scaleWidth,
+  scaleHeight,
+  scaleFont,
+  scaleSize,
+  getAdaptivePadding,
+  getAdaptiveMargin,
+  getAdaptiveCardHeight,
+  getAdaptiveIconSize,
+  getAdaptiveFontSize,
+  getAdaptiveBorderRadius,
+  getAdaptiveGap,
+  getAdaptiveListItemHeight,
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+} from '../utils/responsive';
 
 interface WorkoutDetailScreenProps {
   navigation: any;
@@ -33,7 +49,6 @@ interface WorkoutDetailScreenProps {
   };
 }
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.6; // 60% экрана для завершения
 
 const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) => {
@@ -96,66 +111,66 @@ const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) =>
         
         // Если передан workoutId, который начинается с "workout-" и содержит дату
         const workoutId = route.params?.workoutId;
-        
-        // Проверяем, это ID из API (с датой) или из сохраненных данных
-        if (workoutId && workoutId.includes('workout-') && workoutId.includes('-')) {
-          // Пытаемся извлечь дату из ID (формат: workout-2025-01-15)
-          const dateMatch = workoutId.match(/(\d{4}-\d{2}-\d{2})/);
-          
-          if (dateMatch && authToken) {
-            // Это тренировка по дате - загружаем через API (используем новый endpoint для упражнений)
-            const dateString = dateMatch[1];
-            // Пробуем сначала новый endpoint для упражнений
+        const dateString = getWorkoutDate();
+
+        // Пробуем сначала загрузить тренировку по дате через новый endpoint /workout/exercises/:date
+        if (dateString && authToken) {
             let response = await apiService.getWorkoutExercisesByDate(authToken, dateString);
-            // Если не получилось, используем старый endpoint
+          // Если не получилось, используем старый endpoint /workout/day/:date
             if (!response.success) {
               response = await apiService.getWorkoutByDate(authToken, dateString);
             }
             
             if (response.success && response.data) {
-              // Конвертируем в формат WorkoutDay
-              // Используем duration из API, если есть, иначе вычисляем
-              const duration = response.data.duration 
-                ? `${response.data.duration} мин`
-                : calculateDuration(response.data.exercises);
-              
-              // Проверяем статус завершенности
-              const completedRaw = (response.data as any).completed;
-              const completed = completedRaw === true;
-              setIsCompleted(completed);
+            const raw: any = response.data;
+            const dayData = raw?.data || raw;
+            const exercisesFromApi = dayData.exercises || [];
+
+            const durationValue = dayData.duration ?? calculateDuration(exercisesFromApi);
+            const duration =
+              typeof durationValue === 'number'
+                ? `${durationValue} мин`
+                : String(durationValue);
+
+            const completedRaw = (dayData as any).completed;
+            const completed = completedRaw === true;
+            setIsCompleted(completed);
               
               const workoutDay: WorkoutDay = {
                 id: workoutId,
                 day: getDayName(new Date(dateString).getDay()),
-                label: response.data.workoutTitle,
-                focus: response.data.focus,
-                duration: duration,
-                intensity: mapLevelToIntensity(response.data.level),
-                calories: estimateCalories(response.data.exercises.length, response.data.level),
-                exercises: response.data.exercises.map((ex) => ({
-                  id: `exercise-${ex.id}`,
+              label: dayData.workoutTitle,
+              focus: dayData.focus || '',
+              duration,
+              intensity: dayData.level ? mapLevelToIntensity(dayData.level) : 'средняя',
+              calories: estimateCalories(exercisesFromApi.length, dayData.level || ''),
+              exercises: exercisesFromApi.map((ex: any, index: number) => ({
+                id: `exercise-${ex.id ?? index}`,
                   name: capitalizeFirst(ex.title),
                   description: ex.description ? capitalizeFirst(ex.description) : '',
-                  sets: 3,
-                  reps: ex.duration && ex.duration.type === 'reps' ? String(ex.duration.value) : '10-12',
-                  rest: '60 сек',
+                sets: ex.sets ?? 3,
+                reps:
+                  ex.reps !== undefined && ex.reps !== null
+                    ? String(ex.reps)
+                    : ex.duration && ex.duration.type === 'reps'
+                      ? String(ex.duration.value)
+                      : '10-12',
+                rest: `${ex.restTime || 60} сек`,
                   equipment: ex.equipment ? capitalizeFirst(ex.equipment) : '',
                   tips: [],
-                  video: ex.video, // Сохраняем URL видео из API
-                  exerciseId: ex.id, // Сохраняем оригинальный числовой ID для API
+                video: ex.video || ex.videoUrl || ex.video_url || '',
+                exerciseId: ex.id,
                 })),
                 isRest: false,
               };
               
               setWorkout(workoutDay);
-              // Проверяем, есть ли в упражнениях инвентарь
-              const hasEquipment = workoutDay.exercises.some(ex => 
-                ex.equipment && shouldShowEquipment(ex.equipment)
+            const hasEquipment = workoutDay.exercises.some(
+              (ex) => ex.equipment && shouldShowEquipment(ex.equipment)
               );
               setHasEquipmentInExercises(hasEquipment);
               setIsLoading(false);
               return;
-            }
           }
         }
         
@@ -277,9 +292,14 @@ const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) =>
     syncCompletedFromStorage();
   }, [route.params?.workoutId]);
 
-  // Извлекаем дату тренировки
+  // Извлекаем дату тренировки: сначала из параметров навигации, потом из workoutId
   const getWorkoutDate = (): string | null => {
-    const workoutId = route.params?.workoutId;
+    const params: any = route.params || {};
+    if (params.workoutDate) {
+      return params.workoutDate as string;
+    }
+
+    const workoutId = params.workoutId as string | undefined;
     if (workoutId && workoutId.includes('workout-') && workoutId.includes('-')) {
       const dateMatch = workoutId.match(/(\d{4}-\d{2}-\d{2})/);
       if (dateMatch) {
@@ -325,19 +345,33 @@ const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) =>
         } catch (e) {
           console.error('Failed to persist completed workout date:', e);
         }
+
+        // Подтягиваем обновленный completion-range, чтобы график сразу обновился при возврате
+        try {
+          const today = new Date();
+          const start = new Date(today.getFullYear(), today.getMonth(), 1);
+          const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+          const startStr = start.toISOString().slice(0, 10);
+          const endStr = end.toISOString().slice(0, 10);
+          const rangeRes = await apiService.getWorkoutCompletionRange(authToken, startStr, endStr);
+          console.log('📈 completionRange refreshed after complete:', JSON.stringify(rangeRes, null, 2));
+        } catch (e) {
+          console.error('Failed to refresh completion range after complete:', e);
+        }
         
         // Показываем фейерверки и поздравление
         setShowFireworks(true);
         setShowCelebration(true);
         
-        // Через 2.5 секунды переходим на страницу тренировок
+        // Чуть более ранний переход на страницу тренировок,
+        // чтобы ощущалось быстрее (оставляем фейерверки, но навигация не затягивается)
         setTimeout(() => {
           setShowFireworks(false);
           setShowCelebration(false);
           navigation.navigate('Main', {
             screen: 'Workouts',
           });
-        }, 2500);
+        }, 1600);
       } else {
         Alert.alert(
           t('workouts.complete.error') as string,
@@ -503,9 +537,19 @@ const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) =>
   }
 
   if (!workout) {
-    Alert.alert('Ошибка', 'Тренировка не найдена');
-    navigation.goBack();
-    return null;
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={[styles.scrollContent, { alignItems: 'center', justifyContent: 'center', flex: 1 }]}>
+          <Text style={styles.title}>Тренировка не найдена</Text>
+          <TouchableOpacity
+            style={[styles.completeButton, { marginTop: 16 }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={styles.completeButtonText}>Назад</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -562,7 +606,8 @@ const WorkoutDetailScreen = ({ navigation, route }: WorkoutDetailScreenProps) =>
               <View style={styles.exerciseThumbnailWrapper}>
                 <ExerciseThumbnail
                   exerciseId={exercise.id}
-                  size={72}
+                  width={64}
+                  height={90}
                   borderRadius={10}
                   fallbackNumber={index + 1}
                   video={exercise.video}
@@ -638,38 +683,38 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: scaleHeight(40),
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 8,
+    paddingHorizontal: getAdaptivePadding(),
+    paddingTop: scaleHeight(12),
+    paddingBottom: scaleHeight(8),
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: getAdaptiveIconSize(40),
+    height: getAdaptiveIconSize(40),
+    borderRadius: getAdaptiveIconSize(20),
     backgroundColor: '#F5F5F5',
     justifyContent: 'center',
     alignItems: 'center',
   },
   backButtonText: {
-    fontSize: 26,
+    fontSize: getAdaptiveFontSize(24),
     color: COLORS.text,
     fontWeight: '300',
   },
   headerText: {
     flex: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: scaleWidth(12),
   },
   dayText: {
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(12),
     textTransform: 'uppercase',
     color: COLORS.textLight,
-    marginBottom: 4,
+    marginBottom: scaleHeight(4),
   },
   titleRow: {
     flexDirection: 'row',
@@ -677,92 +722,92 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   title: {
-    fontSize: 28,
+    fontSize: getAdaptiveFontSize(20),
     fontWeight: '900',
     color: COLORS.text,
-    marginRight: 8,
+    marginRight: scaleWidth(8),
   },
   durationText: {
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(13),
     fontWeight: '400',
     color: COLORS.textLight,
   },
   placeholder: {
-    width: 40,
+    width: getAdaptiveIconSize(40),
   },
   metaCard: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     backgroundColor: '#FFFFFF',
-    marginHorizontal: 24,
-    borderRadius: 20,
-    paddingVertical: 18,
-    marginBottom: 20,
+    marginHorizontal: getAdaptiveMargin(),
+    borderRadius: getAdaptiveBorderRadius(20),
+    paddingVertical: scaleHeight(18),
+    marginBottom: scaleHeight(20),
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 2,
   },
   metaItem: {
     alignItems: 'center',
   },
   metaLabel: {
-    fontSize: 13,
+    fontSize: getAdaptiveFontSize(12),
     color: COLORS.textLight,
     textTransform: 'uppercase',
-    marginBottom: 6,
+    marginBottom: scaleHeight(6),
   },
   metaValue: {
-    fontSize: 18,
+    fontSize: getAdaptiveFontSize(16),
     fontWeight: '700',
     color: COLORS.text,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    marginHorizontal: 24,
-    padding: 20,
+    borderRadius: getAdaptiveBorderRadius(20),
+    marginHorizontal: getAdaptiveMargin(),
+    padding: getAdaptivePadding(),
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 2,
   },
   sectionTitle: {
-    fontSize: 22,
+    fontSize: getAdaptiveFontSize(20),
     fontWeight: '800',
     color: COLORS.text,
   },
   sectionSubtitle: {
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(13),
     color: COLORS.textLight,
-    marginTop: 4,
-    marginBottom: 16,
+    marginTop: scaleHeight(4),
+    marginBottom: scaleHeight(16),
   },
   exerciseItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 16,
+    paddingVertical: getAdaptiveListItemHeight(16),
     borderBottomWidth: 1,
     borderBottomColor: '#F1F1F1',
   },
   exerciseThumbnailWrapper: {
-    marginRight: 16,
-    width: 72,
-    height: 72,
+    marginRight: scaleWidth(16),
+    width: getAdaptiveIconSize(64),
+    height: getAdaptiveIconSize(80),
   },
   exerciseIndex: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: getAdaptiveIconSize(36),
+    height: getAdaptiveIconSize(36),
+    borderRadius: getAdaptiveIconSize(18),
     backgroundColor: '#F5F5F5',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 12,
+    marginRight: scaleWidth(12),
   },
   exerciseIndexText: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(16),
     fontWeight: '700',
     color: COLORS.text,
   },
@@ -770,92 +815,93 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   exerciseName: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(15),
     fontWeight: '700',
     color: COLORS.text,
-    marginBottom: 4,
+    marginBottom: 0,
+    // display: 'none'
   },
   exerciseDescription: {
-    fontSize: 13,
+    fontSize: getAdaptiveFontSize(12),
     color: COLORS.textLight,
-    marginBottom: 8,
+    marginBottom: 0,
   },
   exerciseMetaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 6,
+    gap: getAdaptiveGap(8),
+    marginBottom: 0,
   },
   exerciseMetaPill: {
     backgroundColor: '#F5F5F5',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderRadius: getAdaptiveBorderRadius(10),
+    paddingHorizontal: scaleWidth(10),
+    paddingVertical: scaleHeight(4),
   },
   exerciseMetaText: {
-    fontSize: 12,
+    fontSize: getAdaptiveFontSize(11),
     color: COLORS.text,
   },
   equipmentText: {
-    fontSize: 13,
+    fontSize: getAdaptiveFontSize(13),
     color: COLORS.textLight,
   },
   chevron: {
-    fontSize: 24,
+    fontSize: getAdaptiveFontSize(22),
     color: COLORS.textLight,
-    marginLeft: 12,
+    marginLeft: scaleWidth(12),
   },
   headerTextContainer: {
     flex: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: scaleWidth(12),
   },
   skeletonCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    marginHorizontal: 24,
-    marginBottom: 16,
+    borderRadius: getAdaptiveBorderRadius(20),
+    padding: getAdaptivePadding(),
+    marginHorizontal: getAdaptiveMargin(),
+    marginBottom: scaleHeight(16),
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: scaleHeight(2) },
     shadowOpacity: 0.05,
-    shadowRadius: 8,
+    shadowRadius: scaleSize(8),
     elevation: 2,
   },
   equipmentTipContainer: {
     flexDirection: 'row',
     backgroundColor: '#FFF7ED',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderLeftWidth: 4,
+    borderRadius: getAdaptiveBorderRadius(16),
+    padding: getAdaptivePadding(),
+    marginBottom: scaleHeight(20),
+    borderLeftWidth: scaleWidth(4),
     borderLeftColor: '#F97316',
   },
   equipmentTipIcon: {
-    fontSize: 24,
-    marginRight: 12,
+    fontSize: getAdaptiveFontSize(24),
+    marginRight: scaleWidth(12),
   },
   equipmentTipContent: {
     flex: 1,
   },
   equipmentTipTitle: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(15),
     fontWeight: '700',
     color: '#1F2937',
-    marginBottom: 6,
+    marginBottom: scaleHeight(6),
   },
   equipmentTipText: {
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(6),
     color: '#4B5563',
-    lineHeight: 20,
+    lineHeight: getAdaptiveFontSize(18),
   },
   completeContainer: {
-    marginTop: 24,
-    marginBottom: 40,
-    marginHorizontal: 24,
+    marginTop: scaleHeight(24),
+    marginBottom: scaleHeight(40),
+    marginHorizontal: getAdaptiveMargin(),
   },
   swipeTrack: {
-    height: 64,
-    borderRadius: 32,
+    height: getAdaptiveListItemHeight(64),
+    borderRadius: getAdaptiveBorderRadius(32),
     backgroundColor: '#F5F5F5',
     overflow: 'hidden',
     position: 'relative',
@@ -867,7 +913,7 @@ const styles = StyleSheet.create({
     zIndex: 0,
   },
   swipeHint: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(16),
     color: COLORS.textLight,
     fontWeight: '600',
   },
@@ -876,20 +922,20 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    width: 80,
+    width: scaleWidth(80),
     zIndex: 1,
-    borderRadius: 32,
+    borderRadius: getAdaptiveBorderRadius(32),
     overflow: 'hidden',
   },
   swipeGradient: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: scaleWidth(16),
   },
   swipeButtonText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(14),
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -901,38 +947,38 @@ const styles = StyleSheet.create({
   },
   celebrationContent: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 32,
+    borderRadius: getAdaptiveBorderRadius(24),
+    padding: scaleSize(32),
     alignItems: 'center',
-    minWidth: 280,
+    minWidth: scaleWidth(280),
   },
   celebrationEmoji: {
-    fontSize: 64,
-    marginBottom: 16,
+    fontSize: getAdaptiveFontSize(64),
+    marginBottom: scaleHeight(16),
   },
   celebrationTitle: {
-    fontSize: 28,
+    fontSize: getAdaptiveFontSize(28),
     fontWeight: '900',
     color: COLORS.text,
-    marginBottom: 8,
+    marginBottom: scaleHeight(8),
     textAlign: 'center',
   },
   celebrationSubtitle: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(16),
     color: COLORS.textLight,
     textAlign: 'center',
   },
   completeInfoText: {
-    fontSize: 14,
+    fontSize: getAdaptiveFontSize(13),
     color: COLORS.textLight,
     textAlign: 'center',
-    marginBottom: 12,
+    marginBottom: scaleHeight(12),
   },
   completeButton: {
-    borderRadius: 32,
+    borderRadius: getAdaptiveBorderRadius(32),
     backgroundColor: '#111827',
-    paddingVertical: 14,
-    paddingHorizontal: 24,
+    paddingVertical: scaleHeight(14),
+    paddingHorizontal: scaleWidth(24),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -941,20 +987,20 @@ const styles = StyleSheet.create({
   },
   completeButtonText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(15),
     fontWeight: '700',
   },
   completedBanner: {
     backgroundColor: '#D1FAE5',
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 24,
-    marginTop: 24,
-    marginBottom: 40,
+    borderRadius: getAdaptiveBorderRadius(16),
+    padding: getAdaptivePadding(),
+    marginHorizontal: getAdaptiveMargin(),
+    marginTop: scaleHeight(24),
+    marginBottom: scaleHeight(40),
     alignItems: 'center',
   },
   completedBannerText: {
-    fontSize: 16,
+    fontSize: getAdaptiveFontSize(15),
     fontWeight: '700',
     color: '#059669',
   },

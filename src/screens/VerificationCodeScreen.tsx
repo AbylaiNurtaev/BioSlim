@@ -226,11 +226,8 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
         const result = await registerUser(registrationData);
 
         if (result.success) {
-          // После регистрации отправляем на главный экран приложения
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'Main' }],
-          });
+          // App.js автоматически переключится на AuthenticatedStack когда authToken будет установлен
+          // Не нужно навигировать вручную
         } else {
           Alert.alert(t('verification.registrationError') as string, result.error || t('verification.registrationErrorDesc') as string);
         }
@@ -240,10 +237,8 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
         const result = await loginUser(phoneForApi);
 
         if (result.success) {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'Main' }],
-          });
+          // App.js автоматически переключится на AuthenticatedStack когда authToken будет установлен
+          // Не нужно навигировать вручную
         } else {
           Alert.alert(t('verification.loginError') as string, result.error || t('verification.loginErrorDesc') as string);
         }
@@ -404,7 +399,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingBottom: 24,
+    paddingBottom: 100,
   },
   headerContainer: {
     alignItems: 'center',

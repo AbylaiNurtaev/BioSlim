@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Platform, Linking, Alert, Ima
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS } from '../constants/colors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useLanguage } from '../context/LanguageContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -13,6 +14,7 @@ interface WorkoutSurvey1ScreenProps {
 
 const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) => {
   const [healthPermission, setHealthPermission] = useState<boolean | null>(null);
+  const { t } = useLanguage();
 
   const navigateToNext = (permission: boolean) => {
     setHealthPermission(permission);
@@ -73,16 +75,19 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
           // Если react-native-health не установлен, открываем настройки Health
           console.log('HealthKit library not available, opening settings...');
           Alert.alert(
-            'Доступ к Apple Health',
-            'Для подключения Apple Health необходимо разрешить доступ в настройках приложения. Открыть настройки?',
+            t('workoutSurvey.health.alertTitle', 'Доступ к Apple Health'),
+            t(
+              'workoutSurvey.health.alertText',
+              'Для подключения Apple Health необходимо разрешить доступ в настройках приложения. Открыть настройки?'
+            ),
             [
               {
-                text: 'Отмена',
+                text: t('workoutSurvey.health.alertCancel', 'Отмена'),
                 style: 'cancel',
                 onPress: () => navigateToNext(false),
               },
               {
-                text: 'Открыть',
+                text: t('workoutSurvey.health.alertOpen', 'Открыть'),
                 onPress: () => {
                   Linking.openSettings();
                   navigateToNext(false);
@@ -99,8 +104,11 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
       console.error('Error requesting health permissions:', error);
       // В случае ошибки показываем сообщение и продолжаем
       Alert.alert(
-        'Ошибка',
-        'Не удалось запросить доступ к Apple Health. Вы можете подключить его позже в настройках.',
+        t('workoutSurvey.health.errorTitle', 'Ошибка'),
+        t(
+          'workoutSurvey.health.errorText',
+          'Не удалось запросить доступ к Apple Health. Вы можете подключить его позже в настройках.'
+        ),
         [{ text: 'OK', onPress: () => navigateToNext(false) }]
       );
     }
@@ -134,9 +142,9 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
             style={styles.icon}
             resizeMode="contain"
           />
-          <Text style={styles.title}>Подключение к{'\n'}Apple Health</Text>
+          <Text style={styles.title}>{t('workoutSurvey.health.title', 'Подключение к\nApple Health')}</Text>
           <Text style={styles.subtitle}>
-            Синхронизация данных о тренировках и активности
+            {t('workoutSurvey.health.subtitle', 'Синхронизация данных о тренировках и активности')}
           </Text>
         </View>
 
@@ -154,7 +162,7 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
             onPress={handleRequestPermission}
             activeOpacity={0.8}
           >
-            <Text style={styles.allowButtonText}>Разрешить</Text>
+            <Text style={styles.allowButtonText}>{t('workoutSurvey.health.allow', 'Разрешить')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -162,7 +170,7 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
             onPress={handleSkip}
             activeOpacity={0.7}
           >
-            <Text style={styles.skipButtonText}>Пропустить</Text>
+            <Text style={styles.skipButtonText}>{t('workoutSurvey.health.skip', 'Пропустить')}</Text>
           </TouchableOpacity>
         </View>
       </View>
