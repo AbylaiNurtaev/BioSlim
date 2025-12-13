@@ -3,7 +3,8 @@
 import { API_URL as ENV_API_URL, WHATSAPP_PROFILE_ID as ENV_WHATSAPP_PROFILE_ID, WHATSAPP_API_KEY as ENV_WHATSAPP_API_KEY } from '@env';
 
 // Используем URL из .env файла, если он указан, иначе fallback значения
-export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
+// export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
+export const API_URL = 'https://bioback-production.up.railway.app'
 // export const API_URL = 'http://localhost:3000'
 // export const API_URL = ENV_API_URL || (__DEV__ ? 'https://honied-beulah-journalistically.ngrok-free.dev' : 'https://honied-beulah-journalistically.ngrok-free.dev');
 

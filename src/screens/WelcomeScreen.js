@@ -5,7 +5,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
 import { useLanguage } from '../context/LanguageContext';
 import { scaleHeight, scaleFont, isSmallScreen, isVerySmallScreen } from '../utils/responsive';
-import { ScrollView } from 'react-native';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -158,31 +157,25 @@ const WelcomeScreen = ({ navigation }) => {
         <View style={styles.backgroundShape1} />
         <View style={styles.backgroundShape2} />
 
-        {isVerySmall ? (
-          <ScrollView 
-            style={styles.scrollView}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.content}>
-              <View style={styles.headerContainer}>
-                <Logo />
-                <Text style={styles.title}>BioSlim</Text>
-                <Text style={styles.subtitle}>
-                  {t('welcome.subtitle') || 'Ваш персональный тренер для целей, тренировок и питания'}
-                </Text>
-                
-                {/* Кнопка выбора языка */}
-                <TouchableOpacity
-                  style={styles.languageButton}
-                  onPress={() => setShowLanguageModal(true)}
-                >
-                  <Text style={styles.languageButtonText}>{getLanguageName(language)}</Text>
-                  <Text style={styles.languageIcon}>▼</Text>
-                </TouchableOpacity>
-              </View>
+        <View style={styles.content}>
+          <View style={styles.headerContainer}>
+            <Logo />
+            <Text style={styles.title}>BioSlim</Text>
+            <Text style={styles.subtitle}>
+              {t('welcome.subtitle') || 'Ваш персональный тренер для целей, тренировок и питания'}
+            </Text>
+            
+            {/* Кнопка выбора языка */}
+            <TouchableOpacity
+              style={styles.languageButton}
+              onPress={() => setShowLanguageModal(true)}
+            >
+              <Text style={styles.languageButtonText}>{getLanguageName(language)}</Text>
+              <Text style={styles.languageIcon}>▼</Text>
+            </TouchableOpacity>
+          </View>
 
-              <View style={styles.featuresContainer}>
+          <View style={styles.featuresContainer}>
             <Animated.View 
               style={[
                 styles.featureCard,
@@ -243,88 +236,6 @@ const WelcomeScreen = ({ navigation }) => {
             </View>
           </View>
         </View>
-          </ScrollView>
-        ) : (
-          <View style={styles.content}>
-            <View style={styles.headerContainer}>
-              <Logo />
-              <Text style={styles.title}>BioSlim</Text>
-              <Text style={styles.subtitle}>
-                {t('welcome.subtitle') || 'Ваш персональный тренер для целей, тренировок и питания'}
-              </Text>
-              
-              {/* Кнопка выбора языка */}
-              <TouchableOpacity
-                style={styles.languageButton}
-                onPress={() => setShowLanguageModal(true)}
-              >
-                <Text style={styles.languageButtonText}>{getLanguageName(language)}</Text>
-                <Text style={styles.languageIcon}>▼</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.featuresContainer}>
-              <Animated.View 
-                style={[
-                  styles.featureCard,
-                  {
-                    transform: [{ translateX: slideAnim1 }],
-                    opacity: opacityAnim1,
-                  }
-                ]}
-              >
-                <CalorieIcon />
-                <Text style={styles.featureText}>{t('welcome.feature1') || 'Отслеживание калорий'}</Text>
-              </Animated.View>
-              
-              <Animated.View 
-                style={[
-                  styles.featureCard,
-                  {
-                    transform: [{ translateX: slideAnim2 }],
-                    opacity: opacityAnim2,
-                  }
-                ]}
-              >
-                <WorkoutIcon />
-                <Text style={styles.featureText}>{t('welcome.feature2') || 'Планировщик тренировок'}</Text>
-              </Animated.View>
-              
-              <Animated.View 
-                style={[
-                  styles.featureCard,
-                  {
-                    transform: [{ translateX: slideAnim3 }],
-                    opacity: opacityAnim3,
-                  }
-                ]}
-              >
-                <GoalIcon />
-                <Text style={styles.featureText}>{t('welcome.feature3') || 'Трансформация тела'}</Text>
-              </Animated.View>
-            </View>
-
-            <View style={styles.buttonContainer}>
-              <TouchableOpacity style={styles.button} onPress={handleStart} activeOpacity={0.9}>
-                <LinearGradient
-                  colors={['#FF6B35', '#F7931E']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.buttonGradient}
-                >
-                  <Text style={styles.buttonText}>{t('welcome.startButton') || 'Начать'}</Text>
-                </LinearGradient>
-              </TouchableOpacity>
-
-              <View style={styles.loginContainer}>
-                <Text style={styles.loginText}>{t('welcome.loginText') || 'Уже есть аккаунт?'}</Text>
-                <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-                  <Text style={styles.loginLink}>{t('welcome.loginLink') || 'Войдите'}</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        )}
       </View>
 
       {/* Модальное окно выбора языка */}
@@ -418,61 +329,55 @@ const styles = StyleSheet.create({
     bottom: 100,
     left: -50,
   },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 24,
-    paddingTop: isVerySmallScreen() ? scaleHeight(8) : 16,
-    paddingBottom: isVerySmallScreen() ? scaleHeight(40) : 60,
-    zIndex: 1,
-  },
   content: {
     flex: 1,
     paddingHorizontal: 24,
     justifyContent: 'space-between',
-    paddingTop: isVerySmallScreen() ? scaleHeight(8) : 20,
-    paddingBottom: isVerySmallScreen() ? scaleHeight(24) : 32,
+    paddingTop: isVerySmallScreen() ? scaleHeight(4) : (isSmallScreen() ? 12 : 16),
+    paddingBottom: isVerySmallScreen() ? scaleHeight(12) : (isSmallScreen() ? 16 : 20),
     zIndex: 1,
+    minHeight: 0,
   },
   headerContainer: {
     alignItems: 'center',
-    marginTop: isVerySmallScreen() ? 0 : 8,
+    flexShrink: 1,
+    paddingTop: isVerySmallScreen() ? scaleHeight(4) : 0,
   },
   logo: {
-    width: isVerySmallScreen() ? scaleHeight(72) : (isSmallScreen() ? 110 : 130),
-    height: isVerySmallScreen() ? scaleHeight(72) : (isSmallScreen() ? 110 : 130),
-    marginBottom: isVerySmallScreen() ? scaleHeight(10) : (isSmallScreen() ? 18 : 22),
+    width: isVerySmallScreen() ? scaleHeight(60) : (isSmallScreen() ? 90 : 110),
+    height: isVerySmallScreen() ? scaleHeight(60) : (isSmallScreen() ? 90 : 110),
+    marginBottom: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 10 : 14),
   },
   title: {
-    fontSize: isVerySmallScreen() ? scaleFont(32) : (isSmallScreen() ? 44 : 52),
+    fontSize: isVerySmallScreen() ? scaleFont(28) : (isSmallScreen() ? 38 : 46),
     fontWeight: '800',
     color: '#1F2937',
-    marginBottom: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 10 : 12),
+    marginBottom: isVerySmallScreen() ? scaleHeight(4) : (isSmallScreen() ? 6 : 8),
     letterSpacing: -1,
   },
   subtitle: {
-    fontSize: isVerySmallScreen() ? scaleFont(13) : (isSmallScreen() ? 16 : 17),
+    fontSize: isVerySmallScreen() ? scaleFont(12) : (isSmallScreen() ? 14 : 16),
     color: '#6B7280',
     textAlign: 'center',
-    lineHeight: isVerySmallScreen() ? 18 : (isSmallScreen() ? 22 : 24),
-    paddingHorizontal: isVerySmallScreen() ? 10 : 20,
+    lineHeight: isVerySmallScreen() ? 16 : (isSmallScreen() ? 20 : 22),
+    paddingHorizontal: isVerySmallScreen() ? 8 : 16,
     fontWeight: '400',
-    marginBottom: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 10 : 12),
+    marginBottom: isVerySmallScreen() ? scaleHeight(4) : (isSmallScreen() ? 6 : 8),
   },
   featuresContainer: {
-    marginVertical: isVerySmallScreen() ? scaleHeight(12) : (isSmallScreen() ? 20 : 24),
-    flex: isVerySmallScreen() ? 0 : 1,
+    flex: 1,
     justifyContent: 'center',
+    minHeight: 0,
+    marginVertical: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 16),
   },
   featureCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.8)',
-    paddingVertical: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 14),
-    paddingHorizontal: isVerySmallScreen() ? scaleHeight(12) : (isSmallScreen() ? 18 : 20),
+    paddingVertical: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 10 : 12),
+    paddingHorizontal: isVerySmallScreen() ? scaleHeight(10) : (isSmallScreen() ? 16 : 18),
     borderRadius: 16,
-    marginBottom: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 14),
+    marginBottom: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 8 : 10),
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,
@@ -480,17 +385,20 @@ const styles = StyleSheet.create({
     elevation: 3,
     borderWidth: 1,
     borderColor: 'rgba(0, 0, 0, 0.04)',
+    flexShrink: 1,
   },
   iconContainer: {
-    width: isVerySmallScreen() ? scaleHeight(36) : (isSmallScreen() ? 48 : 56),
-    height: isVerySmallScreen() ? scaleHeight(36) : (isSmallScreen() ? 48 : 56),
-    marginRight: isVerySmallScreen() ? scaleHeight(10) : (isSmallScreen() ? 14 : 16),
+    width: isVerySmallScreen() ? scaleHeight(32) : (isSmallScreen() ? 42 : 48),
+    height: isVerySmallScreen() ? scaleHeight(32) : (isSmallScreen() ? 42 : 48),
+    marginRight: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 14),
+    flexShrink: 0,
   },
   featureText: {
-    fontSize: isVerySmallScreen() ? scaleFont(12) : (isSmallScreen() ? 16 : 18),
+    fontSize: isVerySmallScreen() ? scaleFont(11) : (isSmallScreen() ? 14 : 16),
     fontWeight: '600',
     color: '#374151',
     flex: 1,
+    flexShrink: 1,
   },
   iconGradient: {
     width: '100%',
@@ -585,13 +493,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   buttonContainer: {
-    marginBottom: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 20),
-    marginTop: isVerySmallScreen() ? scaleHeight(16) : 0,
+    flexShrink: 0,
+    marginBottom: isVerySmallScreen() ? scaleHeight(4) : (isSmallScreen() ? 8 : 12),
+    marginTop: isVerySmallScreen() ? scaleHeight(8) : (isSmallScreen() ? 12 : 16),
   },
   button: {
     borderRadius: 28,
     overflow: 'hidden',
-    marginBottom: isVerySmallScreen() ? scaleHeight(10) : (isSmallScreen() ? 14 : 16),
+    marginBottom: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? 10 : 12),
     shadowColor: '#FF6B35',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.3,
@@ -599,13 +508,13 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   buttonGradient: {
-    height: isVerySmallScreen() ? scaleHeight(48) : (isSmallScreen() ? 56 : 60),
+    height: isVerySmallScreen() ? scaleHeight(44) : (isSmallScreen() ? 52 : 56),
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: isVerySmallScreen() ? scaleHeight(14) : (isSmallScreen() ? 16 : 18),
+    paddingVertical: isVerySmallScreen() ? scaleHeight(12) : (isSmallScreen() ? 14 : 16),
   },
   buttonText: {
-    fontSize: isVerySmallScreen() ? scaleFont(14) : (isSmallScreen() ? 17 : 18),
+    fontSize: isVerySmallScreen() ? scaleFont(13) : (isSmallScreen() ? 16 : 17),
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
@@ -630,11 +539,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: isSmallScreen() ? scaleHeight(7) : 9,
+    paddingHorizontal: 12,
+    paddingVertical: isVerySmallScreen() ? scaleHeight(6) : (isSmallScreen() ? scaleHeight(6) : 8),
     borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.8)',
-    marginTop: isSmallScreen() ? scaleHeight(10) : 14,
+    marginTop: isVerySmallScreen() ? scaleHeight(4) : (isSmallScreen() ? scaleHeight(6) : 10),
     borderWidth: 1,
     borderColor: 'rgba(0, 0, 0, 0.06)',
     shadowColor: '#000',
