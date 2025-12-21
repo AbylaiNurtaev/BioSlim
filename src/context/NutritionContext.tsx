@@ -85,11 +85,12 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
       // Попытка загрузить токен, если его нет
       let token = authToken;
       if (!token) {
-        console.log('NutritionContext: No authToken, attempting to load from storage...');
+        // Пытаемся загрузить токен из хранилища только если пользователь не вышел
+        // Если токена нет после выхода - это нормально, просто возвращаем null
         token = await loadAuthToken();
         if (!token) {
-          console.error('NutritionContext: Failed to load token from storage');
-          setErrorsByDate((prev) => ({ ...prev, [date]: 'Требуется авторизация' }));
+          // Не выводим ошибку, так как это может быть нормальная ситуация после выхода
+          // Просто возвращаем null без установки ошибки
           return null;
         }
       }
@@ -260,16 +261,9 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
     setLoadingDates({});
   }, []);
 
-  // Загружаем токен при инициализации, если его нет
-  useEffect(() => {
-    const ensureAuthToken = async () => {
-      if (!authToken) {
-        console.log('NutritionContext: No authToken, loading from storage...');
-        await loadAuthToken();
-      }
-    };
-    ensureAuthToken();
-  }, []);
+  // Не пытаемся загружать токен при инициализации
+  // Токен должен быть загружен через OnboardingContext
+  // Если токена нет - это нормально (пользователь не авторизован)
 
   useEffect(() => {
     if (!authToken) {

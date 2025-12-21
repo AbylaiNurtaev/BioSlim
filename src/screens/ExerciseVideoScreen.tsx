@@ -11,6 +11,7 @@ import {
   ScrollView,
   TextInput,
   Alert,
+  Platform,
 } from 'react-native';
 import { Video, ResizeMode, AVPlaybackStatus, AVPlaybackStatusSuccess } from 'expo-av';
 import { Lightbulb } from 'lucide-react-native';
@@ -127,6 +128,17 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
   };
   
   const videoUri = getVideoUri();
+  
+  // Определяем формат видео для лучшей обработки
+  const getVideoFormat = (uri: string | null): 'mp4' | 'mov' | 'unknown' => {
+    if (!uri) return 'unknown';
+    const lowerUri = uri.toLowerCase();
+    if (lowerUri.includes('.mp4') || lowerUri.includes('mp4')) return 'mp4';
+    if (lowerUri.includes('.mov') || lowerUri.includes('mov')) return 'mov';
+    return 'unknown';
+  };
+  
+  const videoFormat = getVideoFormat(videoUri);
 
   // Закомментировано: загрузка истории весов и сохраненных подходов
   // useEffect(() => {
@@ -358,19 +370,69 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
             source={{ uri: encodeURI(videoUri) }}
             useNativeControls
             resizeMode={ResizeMode.CONTAIN}
-            shouldPlay
+            shouldPlay={false}
             isMuted={true}
             onLoadStart={() => {
               setVideoError(null);
               setIsBuffering(true);
             }}
+            onLoad={() => {
+              // После загрузки видео на Android начинаем воспроизведение
+              if (Platform.OS === 'android') {
+                // Для MOV формата на Android может потребоваться больше времени
+                const delay = videoFormat === 'mov' ? 500 : 200;
+                setTimeout(() => {
+                  videoRef.current?.playAsync().catch((error) => {
+                    console.error('Error starting playback on Android:', error);
+                    const errorMessage = String(error);
+                    if (errorMessage.includes('Decoder') || errorMessage.includes('goldfish')) {
+                      setVideoError('Видео не может воспроизводиться на эмуляторе Android. Используйте реальное устройство.');
+                    } else {
+                      setVideoError('Не удаётся воспроизвести видео на Android.');
+                    }
+                    setIsBuffering(false);
+                  });
+                }, delay);
+              } else if (Platform.OS === 'ios') {
+                // На iOS начинаем воспроизведение автоматически
+                setTimeout(() => {
+                  videoRef.current?.playAsync().catch((error) => {
+                    console.error('Error starting playback on iOS:', error);
+                  });
+                }, 100);
+              }
+            }}
+            onReadyForDisplay={() => {
+              setIsBuffering(false);
+              // На Android начинаем воспроизведение после готовности
+              if (Platform.OS === 'android') {
+                setTimeout(() => {
+                  videoRef.current?.playAsync().catch((error) => {
+                    console.error('Error starting playback on Android after ready:', error);
+                  });
+                }, 100);
+              }
+            }}
             onPlaybackStatusUpdate={(status: AVPlaybackStatus) => {
               if (!status.isLoaded) {
                 setIsBuffering(true);
                 if ('error' in status && status.error) {
-                  console.error('Video playback status error:', status.error);
-                  setVideoError(`Ошибка: ${status.error}`);
+                  const errorMessage = String(status.error);
+                  console.error('Video playback status error:', errorMessage);
+                  
+                  // На Android пробуем обработать ошибку декодера
+                  if (Platform.OS === 'android' && (errorMessage.includes('Decoder') || errorMessage.includes('goldfish'))) {
+                    // Это известная проблема с эмулятором Android - аппаратный декодер не поддерживается
+                    setVideoError('Видео не может воспроизводиться на эмуляторе Android. Пожалуйста, используйте реальное устройство для просмотра видео.');
+                    setIsBuffering(false);
+                  } else if (Platform.OS === 'android' && videoFormat === 'mov') {
+                    // MOV формат может иметь проблемы на некоторых Android устройствах
+                    setVideoError('Формат MOV может не поддерживаться на этом устройстве Android. Попробуйте использовать MP4 формат.');
                   setIsBuffering(false);
+                  } else {
+                    setVideoError(`Ошибка воспроизведения: ${errorMessage}`);
+                    setIsBuffering(false);
+                  }
                 } else {
                   setVideoError(null);
                 }
@@ -385,9 +447,20 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
               }
             }}
             onError={(error: string) => {
-              console.error('Video playback error:', error);
+              const errorMessage = String(error);
+              console.error('Video playback error:', errorMessage);
               setIsBuffering(false);
-              setVideoError('Не удаётся воспроизвести видео. Проверьте формат файла.');
+              
+              // Более информативное сообщение для Android
+              if (Platform.OS === 'android' && (errorMessage.includes('Decoder') || errorMessage.includes('goldfish'))) {
+                // Это известная проблема с эмулятором Android - аппаратный декодер не поддерживается
+                setVideoError('Видео не может воспроизводиться на эмуляторе Android из-за ограничений аппаратного декодера. Пожалуйста, используйте реальное устройство для просмотра видео.');
+              } else if (Platform.OS === 'android' && videoFormat === 'mov') {
+                // MOV формат может иметь проблемы на некоторых Android устройствах
+                setVideoError('Формат MOV может не поддерживаться на этом устройстве Android. Попробуйте использовать MP4 формат или проверьте подключение к интернету.');
+              } else {
+                setVideoError('Не удаётся воспроизвести видео. Проверьте формат файла или подключение к интернету.');
+              }
             }}
           />
         ) : (
@@ -408,7 +481,7 @@ const ExerciseVideoScreen = ({ navigation, route }: ExerciseVideoScreenProps) =>
           <View style={styles.tipIconContainer}>
             <Lightbulb size={20} color="#F59E0B" strokeWidth={2.5} />
           </View>
-          <Text style={styles.tipText}>
+          <Text style={styles.tipCardText}>
             {t('workouts.exercise.equipmentVideoTip') as string}
           </Text>
         </View>
@@ -845,7 +918,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
     flexShrink: 0,
   },
-  tipText: {
+  tipCardText: {
     flex: 1,
     fontSize: 14,
     lineHeight: 20,

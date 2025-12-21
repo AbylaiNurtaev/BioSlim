@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TextInput } from 'react-native';
+import React, { useMemo, useState, useEffect } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TextInput, Dimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import NavBar from '../components/NavBar';
@@ -8,6 +8,9 @@ import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 import { isVerySmallScreen, scaleHeight } from '../utils/responsive';
+import { Picker } from '@react-native-picker/picker';
+
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const HeightWeightScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
@@ -16,6 +19,43 @@ const HeightWeightScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const isVerySmall = isVerySmallScreen();
   
+  // Рассчитываем отступ сверху для переключателей (чуть выше середины экрана)
+  const pickerTopOffset = useMemo(() => {
+    const availableHeight = SCREEN_HEIGHT - insets.top - insets.bottom;
+    const headerHeight = 120; // Примерная высота заголовка
+    const pickerHeight = 220; // Высота пикера (44 * 5)
+    // Размещаем на ~30% от верха доступной области (чуть выше середины)
+    // Центр экрана был бы на 50%, мы делаем 30% чтобы было заметно выше
+    return Math.max(20, (availableHeight * 0.30) - headerHeight);
+  }, [SCREEN_HEIGHT, insets.top, insets.bottom]);
+
+  const heightValues = useMemo(() => {
+    const arr = [];
+    for (let v = 120; v <= 220; v += 1) arr.push(v);
+    return arr;
+  }, []);
+
+  const weightValues = useMemo(() => {
+    const arr = [];
+    for (let v = 30; v <= 200; v += 1) arr.push(v);
+    return arr;
+  }, []);
+
+  const clampToRange = (value, min, max, fallback) => {
+    // В userData часто лежат пустые строки '', не считаем их значением
+    if (value === '' || value === null || value === undefined) return fallback;
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  };
+
+  // Дефолт по требованию: 170см / 60кг
+  const initialHeight = useMemo(() => clampToRange(userData.height, 120, 220, 170), [userData.height]);
+  const initialWeight = useMemo(() => clampToRange(userData.weight, 30, 200, 60), [userData.weight]);
+
+  const [heightCm, setHeightCm] = useState(initialHeight);
+  const [weightKg, setWeightKg] = useState(initialWeight);
+
   // Для английского: рост в футах/дюймах, вес в фунтах
   // Для остальных: рост в см, вес в кг
   const [height, setHeight] = useState(userData.height || '');
@@ -77,6 +117,16 @@ const HeightWeightScreen = ({ navigation }) => {
     }
   }, [isEnglish, userData.height, userData.weight]);
 
+  // Sync wheel picker when userData changes (metric)
+  useEffect(() => {
+    if (isEnglish) return;
+    const nextH = clampToRange(userData.height, 120, 220, 170);
+    const nextW = clampToRange(userData.weight, 30, 200, 60);
+    setHeightCm(nextH);
+    setWeightKg(nextW);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEnglish]);
+
   const handleNext = () => {
     let heightForAPI = height;
     let weightForAPI = weight;
@@ -89,6 +139,9 @@ const HeightWeightScreen = ({ navigation }) => {
       if (weightLbs) {
         weightForAPI = convertLbsToKg(weightLbs);
       }
+    } else {
+      heightForAPI = String(heightCm);
+      weightForAPI = String(weightKg);
     }
 
     // Сохраняем в см и кг для API
@@ -109,35 +162,30 @@ const HeightWeightScreen = ({ navigation }) => {
   // Валидация для английского и других языков
   const isValid = isEnglish
     ? (heightFeet && heightInches && parseFloat(heightFeet) > 0 && parseFloat(heightInches) >= 0 && parseFloat(heightInches) < 12 && weightLbs && parseFloat(weightLbs) > 0)
-    : (height && weight && parseFloat(height) > 0 && parseFloat(weight) > 0);
+    : (heightCm > 0 && weightKg > 0);
 
   return (
     <SafeAreaView style={styles.container}>
-      <NavBar
-        onBack={() => navigation.goBack()}
-        currentStep={5}
-        totalSteps={10}
-      />
-      
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.content}
-        keyboardVerticalOffset={20}
-      >
-        <ScrollView 
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.headerContainer}>
-            <Text style={styles.title}>{t('heightWeight.title')}</Text>
-            <Text style={styles.subtitle}>
-              {t('heightWeight.subtitle')}
-            </Text>
-          </View>
+      <NavBar onBack={() => navigation.goBack()} currentStep={3} totalSteps={9} />
 
-          <View style={styles.inputsContainer}>
-            {isEnglish ? (
+      {/* Важно: чтобы не было warning про VirtualizedLists, НЕ оборачиваем вертикальные FlatList в вертикальный ScrollView */}
+      {isEnglish ? (
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.content}
+          keyboardVerticalOffset={20}
+        >
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.headerContainer}>
+              <Text style={styles.title}>{t('heightWeight.title')}</Text>
+              <Text style={styles.subtitle}>{t('heightWeight.subtitle')}</Text>
+            </View>
+
+            <View style={styles.inputsContainer}>
               <>
                 {/* Рост в футах и дюймах для английского */}
                 <View style={styles.dualInputContainer}>
@@ -181,52 +229,95 @@ const HeightWeightScreen = ({ navigation }) => {
                   color="#8b5cf6"
                 />
               </>
-            ) : (
-              <>
-                <ModernInput
-                  label={t('heightWeight.height')}
-                  unit={t('heightWeight.heightUnit')}
-                  icon="📏"
-                  placeholder={t('heightWeight.heightPlaceholder')}
-                  value={height}
-                  onChangeText={setHeight}
-                  color="#3b82f6"
-                />
+            </View>
+          </ScrollView>
 
-                <ModernInput
-                  label={t('heightWeight.weight')}
-                  unit={t('heightWeight.weightUnit')}
-                  icon="⚖️"
-                  placeholder={t('heightWeight.weightPlaceholder')}
-                  value={weight}
-                  onChangeText={setWeight}
-                  color="#8b5cf6"
-                />
-              </>
-            )}
+          <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
+            <TouchableOpacity
+              style={[styles.button, !isValid && styles.buttonDisabled]}
+              onPress={handleNext}
+              disabled={!isValid}
+              activeOpacity={0.9}
+            >
+              <LinearGradient
+                colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.buttonGradient}
+              >
+                <Text style={styles.buttonText}>{t('heightWeight.continue')}</Text>
+                {Platform.OS !== 'android' && <Text style={styles.buttonEmoji}>→</Text>}
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      ) : (
+        <View style={styles.content}>
+          <View style={[styles.scrollContent, styles.metricContent]}>
+            <View style={styles.headerContainer}>
+              <Text style={styles.title}>{t('heightWeight.title')}</Text>
+              <Text style={styles.subtitle}>{t('heightWeight.subtitle')}</Text>
+            </View>
+
+            <View style={styles.inputsContainer}>
+              <View style={[styles.wheelsRow, { marginTop: pickerTopOffset }]}>
+                <View style={styles.wheelColumn}>
+                  <Text style={styles.wheelLabel}>{t('heightWeight.height')}</Text>
+                  <View style={styles.pickerBox}>
+                    <Picker
+                      selectedValue={heightCm}
+                      onValueChange={(v) => setHeightCm(Number(v))}
+                      style={styles.picker}
+                      itemStyle={styles.pickerItem}
+                    >
+                      {heightValues.map(v => (
+                        <Picker.Item key={`h-${v}`} label={String(v)} value={v} />
+                      ))}
+                    </Picker>
+                  </View>
+                  <Text style={styles.wheelUnit}>{t('heightWeight.heightUnit')}</Text>
+                </View>
+
+                <View style={styles.wheelColumn}>
+                  <Text style={styles.wheelLabel}>{t('heightWeight.weight')}</Text>
+                  <View style={styles.pickerBox}>
+                    <Picker
+                      selectedValue={weightKg}
+                      onValueChange={(v) => setWeightKg(Number(v))}
+                      style={styles.picker}
+                      itemStyle={styles.pickerItem}
+                    >
+                      {weightValues.map(v => (
+                        <Picker.Item key={`w-${v}`} label={String(v)} value={v} />
+                      ))}
+                    </Picker>
+                  </View>
+                  <Text style={styles.wheelUnit}>{t('heightWeight.weightUnit')}</Text>
+                </View>
+              </View>
+            </View>
           </View>
 
-        </ScrollView>
-
-        <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
-          <TouchableOpacity
-            style={[styles.button, !isValid && styles.buttonDisabled]}
-            onPress={handleNext}
-            disabled={!isValid}
-            activeOpacity={0.9}
-          >
-            <LinearGradient
-              colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.buttonGradient}
+          <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
+            <TouchableOpacity
+              style={[styles.button, !isValid && styles.buttonDisabled]}
+              onPress={handleNext}
+              disabled={!isValid}
+              activeOpacity={0.9}
             >
-              <Text style={styles.buttonText}>{t('heightWeight.continue')}</Text>
-              <Text style={styles.buttonEmoji}>→</Text>
-            </LinearGradient>
-          </TouchableOpacity>
+              <LinearGradient
+                colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.buttonGradient}
+              >
+                <Text style={styles.buttonText}>{t('heightWeight.continue')}</Text>
+                {Platform.OS !== 'android' && <Text style={styles.buttonEmoji}>→</Text>}
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
         </View>
-      </KeyboardAvoidingView>
+      )}
     </SafeAreaView>
   );
 };
@@ -243,9 +334,53 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingBottom: 100,
   },
+  metricContent: {
+    flex: 1,
+    paddingBottom: 24,
+  },
   headerContainer: {
     marginTop: 32,
     marginBottom: 32,
+  },
+  wheelsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 16,
+  },
+  wheelColumn: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  wheelLabel: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+    marginBottom: 12,
+  },
+  pickerBox: {
+    width: '100%',
+    height: 44 * 5,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.08)',
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  picker: {
+    width: '100%',
+    height: 44 * 5,
+  },
+  pickerItem: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  wheelUnit: {
+    marginTop: 10,
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textLight,
   },
   buttonWrapper: {
     paddingHorizontal: 24,
@@ -294,8 +429,7 @@ const styles = StyleSheet.create({
   button: {
     borderRadius: 30,
     overflow: 'hidden',
-    marginHorizontal: 24,
-    marginBottom: 24,
+    width: '100%',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,

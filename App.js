@@ -12,6 +12,9 @@ import { LanguageProvider } from './src/context/LanguageContext';
 
 // Screens
 import WelcomeScreen from './src/screens/WelcomeScreen';
+import PrivacyPolicyConsentScreen from './src/screens/PrivacyPolicyConsentScreen';
+import LegalDocumentScreen from './src/screens/LegalDocumentScreen';
+import ReturningUserScreen from './src/screens/ReturningUserScreen';
 import NameScreen from './src/screens/NameScreen';
 import GenderScreen from './src/screens/GenderScreen';
 import WorkoutsScreen from './src/screens/WorkoutsScreen';
@@ -20,7 +23,6 @@ import HeightWeightScreen from './src/screens/HeightWeightScreen';
 import BMIScreen from './src/screens/BMIScreen';
 import GoalScreen from './src/screens/GoalScreen';
 import TargetWeightScreen from './src/screens/TargetWeightScreen';
-import SpeedScreen from './src/screens/SpeedScreen';
 import DietScreen from './src/screens/DietScreen';
 import CaloriesModeScreen from './src/screens/CaloriesModeScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
@@ -48,19 +50,59 @@ import ExerciseVideoScreen from './src/screens/ExerciseVideoScreen';
 import WorkoutSurveyCompleteScreen from './src/screens/WorkoutSurveyCompleteScreen';
 import RecipesFromImageScreen from './src/screens/RecipesFromImageScreen';
 import RecipesListScreen from './src/screens/RecipesListScreen';
+import NiceToMeetYouScreen from './src/screens/NiceToMeetYouScreen';
+import GenderThemeScreen from './src/screens/GenderThemeScreen';
+import AgeScreen from './src/screens/AgeScreen';
+import ActivityLevelScreen from './src/screens/ActivityLevelScreen';
+import CaloriesResultScreen from './src/screens/CaloriesResultScreen';
+import MacrosResultScreen from './src/screens/MacrosResultScreen';
+import WaterResultScreen from './src/screens/WaterResultScreen';
+import SaveDataScreen from './src/screens/SaveDataScreen';
+import GoogleSignUpLoadingScreen from './src/screens/GoogleSignUpLoadingScreen';
 
 // Main Tab Navigator
 import MainTabNavigator from './src/navigation/MainTabNavigator';
 
 const Stack = createStackNavigator();
 
-const AuthenticatedStack = () => (
+// Объединенный стек со всеми экранами
+const RootStack = ({ initialRouteName }) => (
   <Stack.Navigator
+    initialRouteName={initialRouteName}
     screenOptions={{
       headerShown: false,
       cardStyle: { backgroundColor: '#FFFFFF' },
     }}
   >
+    {/* Onboarding экраны */}
+    <Stack.Screen name="Welcome" component={WelcomeScreen} />
+    <Stack.Screen name="PrivacyPolicyConsent" component={PrivacyPolicyConsentScreen} />
+    <Stack.Screen name="LegalDocument" component={LegalDocumentScreen} />
+    <Stack.Screen name="ReturningUser" component={ReturningUserScreen} />
+    <Stack.Screen name="Register" component={RegisterScreen} />
+    <Stack.Screen name="Login" component={LoginScreen} />
+    <Stack.Screen name="SignUp" component={SignUpScreen} />
+    <Stack.Screen name="VerificationCode" component={VerificationCodeScreen} />
+    <Stack.Screen name="Name" component={NameScreen} />
+    <Stack.Screen name="Age" component={AgeScreen} />
+    <Stack.Screen name="NiceToMeetYou" component={NiceToMeetYouScreen} />
+    <Stack.Screen name="Gender" component={GenderScreen} />
+    <Stack.Screen name="GenderTheme" component={GenderThemeScreen} />
+    <Stack.Screen name="Workouts" component={WorkoutsScreen} />
+    <Stack.Screen name="HeightWeight" component={HeightWeightScreen} />
+    <Stack.Screen name="BMI" component={BMIScreen} />
+    <Stack.Screen name="Goal" component={GoalScreen} />
+    <Stack.Screen name="TargetWeight" component={TargetWeightScreen} />
+    <Stack.Screen name="Diet" component={DietScreen} />
+    <Stack.Screen name="ActivityLevel" component={ActivityLevelScreen} />
+    <Stack.Screen name="CaloriesMode" component={CaloriesModeScreen} />
+    <Stack.Screen name="CaloriesResult" component={CaloriesResultScreen} />
+    <Stack.Screen name="MacrosResult" component={MacrosResultScreen} />
+    <Stack.Screen name="WaterResult" component={WaterResultScreen} />
+    <Stack.Screen name="SaveData" component={SaveDataScreen} />
+    <Stack.Screen name="GoogleSignUpLoading" component={GoogleSignUpLoadingScreen} />
+    
+    {/* Authenticated экраны */}
     <Stack.Screen name="Main" component={MainTabNavigator} />
     <Stack.Screen name="SleepStress" component={SleepStressScreen} />
     <Stack.Screen name="SelectMealType" component={SelectMealTypeScreen} />
@@ -86,39 +128,33 @@ const AuthenticatedStack = () => (
   </Stack.Navigator>
 );
 
-const OnboardingStack = () => (
-  <Stack.Navigator
-    initialRouteName="Welcome"
-    screenOptions={{
-      headerShown: false,
-      cardStyle: { backgroundColor: '#FFFFFF' },
-    }}
-  >
-    <Stack.Screen name="Welcome" component={WelcomeScreen} />
-    <Stack.Screen name="Register" component={RegisterScreen} />
-    <Stack.Screen name="Login" component={LoginScreen} />
-    <Stack.Screen name="SignUp" component={SignUpScreen} />
-    <Stack.Screen name="VerificationCode" component={VerificationCodeScreen} />
-    <Stack.Screen name="Name" component={NameScreen} />
-    <Stack.Screen name="Gender" component={GenderScreen} />
-    <Stack.Screen name="Workouts" component={WorkoutsScreen} />
-    <Stack.Screen name="Source" component={SourceScreen} />
-    <Stack.Screen name="HeightWeight" component={HeightWeightScreen} />
-    <Stack.Screen name="BMI" component={BMIScreen} />
-    <Stack.Screen name="Goal" component={GoalScreen} />
-    <Stack.Screen name="TargetWeight" component={TargetWeightScreen} />
-    <Stack.Screen name="Speed" component={SpeedScreen} />
-    <Stack.Screen name="Diet" component={DietScreen} />
-    <Stack.Screen name="CaloriesMode" component={CaloriesModeScreen} />
-  </Stack.Navigator>
-);
-
 function AppContent() {
   const { isSignedIn, isLoaded } = useAuth();
   const { user } = useUser();
-  const { loadCachedProfile, isNewUserInOnboarding, loadAuthToken, authToken } = useOnboarding();
+  const { loadCachedProfile, isNewUserInOnboarding, loadAuthToken, authToken, userData } = useOnboarding();
   const [isInitializing, setIsInitializing] = useState(true);
   const hasLoadedProfile = useRef(false); // Флаг для предотвращения повторных вызовов
+
+  // Проверяем наличие токена (либо от Clerk, либо сохраненный)
+  const hasAuth = isSignedIn || authToken;
+
+  // Определяем начальный экран для объединенного стека
+  // ВАЖНО: useMemo должен быть до условного return, чтобы соблюсти правила хуков
+  const initialRouteName = useMemo(() => {
+    // Если есть авторизация и не новый пользователь в опросе - показываем Main
+    if (hasAuth && !isNewUserInOnboarding) {
+      return 'Main';
+    }
+    
+    // Если пользователь в процессе регистрации (есть имя, но нет токена) - показываем Welcome
+    // Это предотвращает переключение на Welcome во время заполнения формы
+    if (userData?.name && !hasAuth) {
+      return 'Welcome';
+    }
+    
+    // По умолчанию показываем Welcome
+    return 'Welcome';
+  }, [hasAuth, isNewUserInOnboarding, userData?.name]);
 
   useEffect(() => {
     const initialize = async () => {
@@ -157,15 +193,11 @@ function AppContent() {
     );
   }
 
-  // Проверяем наличие токена (либо от Clerk, либо сохраненный)
-  const hasAuth = isSignedIn || authToken;
-
   return (
     <>
       <StatusBar barStyle="dark-content" />
       <NavigationContainer>
-        {/* Если есть авторизация и не новый пользователь в опросе, показываем AuthenticatedStack */}
-        {hasAuth && !isNewUserInOnboarding ? <AuthenticatedStack /> : <OnboardingStack />}
+        <RootStack initialRouteName={initialRouteName} />
       </NavigationContainer>
     </>
   );
@@ -173,8 +205,7 @@ function AppContent() {
 
 export default function App() {
   const clerkPublishableKey = Constants.expoConfig?.extra?.clerkPublishableKey || 
-    process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || 
-    'pk_test_bGlrZWQtYnVycm8tMC5jbGVyay5hY2NvdW50cy5kZXYk';
+    process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
   if (!clerkPublishableKey) {
     console.error('❌ Clerk Publishable Key не найден!');

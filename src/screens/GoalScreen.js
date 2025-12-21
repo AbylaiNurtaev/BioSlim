@@ -1,89 +1,33 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
-import GoalCard from '../components/GoalCard';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
-
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const GoalScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.goal);
-  
-  // Определяем пол пользователя
+
+  // Определяем пол пользователя для выбора цвета
   const gender = userData.gender || 'мужской';
   const isMale = gender === 'мужской' || gender === 'male';
-  const insets = useSafeAreaInsets();
-  
-  // Вычисляем доступную высоту для контента
-  const availableHeight = SCREEN_HEIGHT - insets.top - insets.bottom - 180;
-  const isSmallScreen = SCREEN_HEIGHT < 800;
-  const isVerySmallScreen = SCREEN_HEIGHT < 700;
-  
-  // Адаптивная высота карточек для премиального дизайна
-  let cardHeight = 220; // Базовая высота
-  if (isVerySmallScreen) {
-    cardHeight = Math.max(180, Math.floor((availableHeight - 200) / 3));
-  } else if (isSmallScreen) {
-    cardHeight = 200;
-  }
-  
-  // Изображения в зависимости от пола
-  const goalImages = {
-    lose: isMale 
-      ? require('../../assets/gym_men/abs.png')
-      : require('../../assets/gym_women/legs-bg.jpg'),
-    gain: isMale
-      ? require('../../assets/gym_men/breasts.png')
-      : require('../../assets/gym_women/shoulder-bg.jpg'),
-    maintain: isMale
-      ? require('../../assets/gym_men/hands.png')
-      : require('../../assets/gym_women/popa-bg.png'),
-  };
+  const accentColor = isMale ? '#F97316' : '#EC4899'; // Оранжевый для мужчин, розовый для женщин
 
   const goals = [
     {
       value: 'lose',
       title: t('goal.lose'),
-      description: t('goal.loseDesc'),
-      emoji: '🔥',
-      gradient: ['#f43f5e', '#dc2626'],
-      image: goalImages.lose,
-      benefits: [
-        t('goal.loseBenefit1'),
-        t('goal.loseBenefit2'),
-        t('goal.loseBenefit3'),
-      ],
     },
     {
       value: 'gain',
       title: t('goal.gain'),
-      description: t('goal.gainDesc'),
-      emoji: '💪',
-      gradient: ['#3b82f6', '#1d4ed8'],
-      image: goalImages.gain,
-      benefits: [
-        t('goal.gainBenefit1'),
-        t('goal.gainBenefit2'),
-        t('goal.gainBenefit3'),
-      ],
     },
     {
       value: 'maintain',
       title: t('goal.maintain'),
-      description: t('goal.maintainDesc'),
-      emoji: '⚖️',
-      gradient: ['#10b981', '#059669'],
-      image: goalImages.maintain,
-      benefits: [
-        t('goal.maintainBenefit1'),
-        t('goal.maintainBenefit2'),
-        t('goal.maintainBenefit3'),
-      ],
     },
   ];
 
@@ -101,7 +45,7 @@ const GoalScreen = ({ navigation }) => {
     
     setTimeout(() => {
       if (value === 'maintain') {
-        navigation.navigate('Speed');
+        navigation.navigate('ActivityLevel');
       } else {
         navigation.navigate('TargetWeight');
       }
@@ -113,7 +57,7 @@ const GoalScreen = ({ navigation }) => {
       <NavBar
         onBack={() => navigation.goBack()}
         currentStep={6}
-        totalSteps={10}
+        totalSteps={9}
       />
       
       <ScrollView 
@@ -129,20 +73,35 @@ const GoalScreen = ({ navigation }) => {
         </View>
 
         <View style={styles.goalsContainer}>
-          {goals.map((goal, index) => (
-            <GoalCard
-              key={goal.value}
-              title={goal.title}
-              description={goal.description}
-              emoji={goal.emoji}
-              gradient={goal.gradient}
-              image={goal.image}
-              benefits={goal.benefits}
-              selected={selected === goal.value}
-              onPress={() => handleSelect(goal.value)}
-              cardHeight={cardHeight}
-            />
-          ))}
+          {goals.map((goal) => {
+            const isSelected = selected === goal.value;
+            return (
+              <TouchableOpacity
+                key={goal.value}
+                style={[
+                  styles.goalItem,
+                  isSelected && [styles.goalItemSelected, { backgroundColor: accentColor, borderColor: accentColor }]
+                ]}
+                onPress={() => handleSelect(goal.value)}
+                activeOpacity={0.7}
+              >
+                <View style={styles.goalContent}>
+                  <View style={[
+                    styles.checkbox,
+                    isSelected && [styles.checkboxSelected, { borderColor: '#FFFFFF', backgroundColor: '#FFFFFF' }]
+                  ]}>
+                    {isSelected && <View style={[styles.checkboxInner, { backgroundColor: accentColor }]} />}
+                  </View>
+                  <Text style={[
+                    styles.goalTitle,
+                    isSelected && styles.goalTitleSelected
+                  ]}>
+                    {goal.title}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -152,7 +111,7 @@ const GoalScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: COLORS.background,
   },
   content: {
     flex: 1,
@@ -182,27 +141,51 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   goalsContainer: {
-    marginBottom: 8,
-    gap: 16,
+    marginTop: 32,
+    gap: 12,
   },
-  infoContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    padding: 16,
-    backgroundColor: '#fef3c7',
+  goalItem: {
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#fde68a',
+    padding: 20,
+    borderWidth: 2,
+    borderColor: '#E5E7EB',
   },
-  infoIcon: {
-    fontSize: 20,
-    marginRight: 12,
+  goalItemSelected: {
+    // Цвет будет задаваться динамически через inline стиль
   },
-  infoText: {
-    flex: 1,
-    fontSize: 14,
-    color: '#92400e',
-    lineHeight: 20,
+  goalContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2.5,
+    borderColor: '#D1D5DB',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+    backgroundColor: '#FFFFFF',
+  },
+  checkboxSelected: {
+    // Цвет будет задаваться динамически через inline стиль
+  },
+  checkboxInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    // Цвет будет задаваться динамически через inline стиль
+  },
+  goalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  goalTitleSelected: {
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });
 

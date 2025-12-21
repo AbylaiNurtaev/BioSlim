@@ -1,882 +1,444 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ImageBackground, Animated, Easing } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Alert, TextInput, Share } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Activity, Calendar, Flame, TrendingUp, Play, Edit3 } from 'lucide-react-native';
-import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+import { Copy, Share2 } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
 import { COLORS } from '../constants/colors';
-import { WEEKLY_WORKOUT_PLAN, WorkoutDay } from '../data/workoutPlan';
-import { GeneratedWorkout, apiService, WorkoutWeekResponse } from '../services/api';
+import { apiService, FriendData, ReferralLinkResponse } from '../services/api';
 import { useOnboarding } from '../context/OnboardingContext';
 import { SkeletonLoader } from '../components/SkeletonLoader';
-import { capitalizeFirst } from '../utils/textFormatter';
 import { useLanguage } from '../context/LanguageContext';
-import { useFocusEffect } from '@react-navigation/native';
-import {
-  scaleWidth,
-  scaleHeight,
-  scaleFont,
-  scaleSize,
-  getAdaptivePadding,
-  getAdaptiveMargin,
-  getAdaptiveCardHeight,
-  getAdaptiveIconSize,
-  getAdaptiveFontSize,
-  getAdaptiveBorderRadius,
-  getAdaptiveGap,
-  isSmallScreen,
-  isLargeScreen,
-  SCREEN_WIDTH,
-  SCREEN_HEIGHT,
-} from '../utils/responsive';
 
 const WorkoutsMainScreen = ({ navigation }: any) => {
   const { t, language } = useLanguage();
-  const [workoutPlan, setWorkoutPlan] = useState({
-    type: 'gym', // 'home', 'gym', 'outdoor'
-    frequency: 4, // тренировок в неделю
-    goal: 'Похудение',
-  });
-  const [workouts, setWorkouts] = useState<WorkoutDay[]>(WEEKLY_WORKOUT_PLAN);
-  const [completionRange, setCompletionRange] = useState<{ date: string; completed: boolean }[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const { authToken, userProfile } = useOnboarding();
+  const { authToken } = useOnboarding();
+  
+  // Конвертация кг в фунты
+  const convertKgToLbs = useCallback((kg: number): number => {
+    return Math.round(kg / 0.453592);
+  }, []);
 
-  const hasNavigatedRef = useRef(false);
+  // Получение единицы измерения веса
+  const getWeightUnit = useCallback((): string => {
+    return language === 'en' ? 'lbs' : String(t('profile.weightUnit'));
+  }, [language, t]);
 
-  // Загружаем тренировки:
-  // - если есть интернет и токен — ВСЕГДА пробуем сначала через API (чтобы не висел старый план)
-  // - локальный кэш используем только как резерв на случай ошибки сети/сервера
+  // Форматирование веса с учетом языка
+  const formatWeight = useCallback((weightKg: number | string | undefined): string => {
+    if (!weightKg) return '—';
+    const weight = typeof weightKg === 'string' ? parseFloat(weightKg) : weightKg;
+    if (isNaN(weight)) return '—';
+    
+    if (language === 'en') {
+      return `${convertKgToLbs(weight)}`;
+    }
+    return `${weight}`;
+  }, [language, convertKgToLbs]);
+  
+  // Функция для перевода значений параметров (goal)
+  const translateGoal = useCallback((value: string | undefined): string => {
+    if (!value) return '—';
+    const valueLower = String(value).toLowerCase();
+    
+    if (valueLower === 'lose' || valueLower === 'похудение' || valueLower.includes('похуд')) {
+      return language === 'ru' ? 'похудение' : language === 'kz' ? 'салмақ азайту' : 'weight loss';
+    }
+    if (valueLower === 'gain' || valueLower === 'набор массы' || valueLower.includes('набор')) {
+      return language === 'ru' ? 'набор массы' : language === 'kz' ? 'салмақ арттыру' : 'mass gain';
+    }
+    if (valueLower === 'maintain' || valueLower === 'поддержание веса' || valueLower.includes('поддерж')) {
+      return language === 'ru' ? 'поддержание веса' : language === 'kz' ? 'салмақты сақтау' : 'weight maintenance';
+    }
+    return value;
+  }, [language]);
+  
+  // State для друзей
+  const [friends, setFriends] = useState<FriendData[]>([]);
+  const [isLoadingFriends, setIsLoadingFriends] = useState(false);
+  const [friendsError, setFriendsError] = useState<string | null>(null);
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
+  
+  // State для реферальной программы
+  const [referralInfo, setReferralInfo] = useState<ReferralLinkResponse | null>(null);
+  const [isLoadingReferral, setIsLoadingReferral] = useState(false);
+  const [referralLoaded, setReferralLoaded] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [isAcceptingInvite, setIsAcceptingInvite] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+  const [showCopyNotification, setShowCopyNotification] = useState(false);
+  const copyNotificationAnim = useRef(new Animated.Value(0)).current;
+  
+  // Анимации
+  const fadeAnims = useMemo(() => Array.from({ length: 10 }, () => new Animated.Value(0)), []);
+
+  // Референсы для реферальной ссылки
+  const referralLink = referralInfo?.link || referralInfo?.url || 'https://bioslim.app';
+  // Извлекаем код из ссылки, если он не пришел отдельно
+  const referralCode = referralInfo?.code || (referralLink.includes('/invite/') 
+    ? referralLink.split('/invite/')[1]?.split('?')[0] || ''
+    : '');
+
+  // Анимация для элементов страницы
   useEffect(() => {
-    const loadWorkouts = async () => {
-      try {
-        setIsLoading(true);
-        
-        if (!authToken) {
-          // Нет токена - используем локальные данные или моковые
-          const storedWorkouts = await AsyncStorage.getItem('workout_week_data');
-          if (storedWorkouts) {
-            const parsed = JSON.parse(storedWorkouts);
-            setWorkouts(parsed);
-          } else {
-            setWorkouts(WEEKLY_WORKOUT_PLAN);
-          }
-          setIsLoading(false);
-          return;
-        }
-
-        // Всегда пробуем сначала получить актуальные данные недели с сервера
-        const today = new Date();
-        const monthString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-        
-        const response = await apiService.getWorkoutWeek(authToken, monthString);
-        
-        // Проверяем успешность ответа и наличие данных
-        if (response.success && response.data && response.data.workouts && Array.isArray(response.data.workouts) && response.data.workouts.length > 0) {
-          // Конвертируем данные недели в формат WorkoutDay
-          const convertedWorkouts: WorkoutDay[] = response.data.workouts.map((workout) => {
-            const workoutDate = new Date(workout.date);
-            const dayName = getDayName(workoutDate.getDay());
-
-          // Если бэк вернул duration в минутах — используем его, иначе считаем по количеству упражнений
-          const hasApiDuration = (workout as any).duration !== undefined && (workout as any).duration !== null;
-          const durationString = hasApiDuration
-            ? `${(workout as any).duration} ${t('workouts.main.minutes')}`
-            : calculateDuration(workout.exercises || []);
-
-            return {
-              id: `workout-${workout.date}`,
-              day: dayName,
-              label: workout.workoutTitle,
-              focus: workout.focus,
-            duration: durationString,
-              intensity: mapLevelToIntensity(workout.level),
-              calories: estimateCalories((workout.exercises || []).length, workout.level),
-              exercises: workout.exercises && Array.isArray(workout.exercises) ? workout.exercises.map((ex) => ({
-                id: `exercise-${ex.id}`,
-                name: capitalizeFirst(ex.title),
-                description: ex.description ? capitalizeFirst(ex.description) : '',
-                sets: 3,
-                reps: ex.duration && ex.duration.type === 'reps' ? String(ex.duration.value) : '10-12',
-                rest: '60 сек',
-                equipment: ex.equipment ? capitalizeFirst(ex.equipment) : '',
-                tips: [],
-              video: (ex as any).video || (ex as any).videoUrl || (ex as any).video_url || '',
-                exerciseId: ex.id, // Сохраняем оригинальный числовой ID для API
-              })) : [],
-              isRest: false,
-            };
-          });
-          
-          // Сохраняем локально
-          await AsyncStorage.setItem('workout_week_data', JSON.stringify(convertedWorkouts));
-          await AsyncStorage.setItem('workout_week_timestamp', Date.now().toString());
-          
-          setWorkouts(convertedWorkouts);
-        } else {
-          // План тренировок не найден (success: false или data пустая)
-          console.log('Workout plan not found or empty on server, redirecting to survey');
-          
-          // Чистим локальный кэш плана, чтобы не висела старая неделя
-          try {
-            await AsyncStorage.removeItem('workout_week_data');
-            await AsyncStorage.removeItem('workout_week_timestamp');
-          } catch (e) {
-            console.error('Failed to clear cached workout week when no plan on server:', e);
-          }
-          
-          // Сохраняем флаг, что у пользователя нет активной программы
-          await AsyncStorage.setItem('workout_no_program', 'true');
-          
-          setIsLoading(false);
-          
-          // Сразу отправляем на опросник, не показывая старый план
-            const parentNavigator = navigation.getParent();
-            if (parentNavigator) {
-              parentNavigator.navigate('WorkoutSurvey1');
-            } else {
-              navigation.navigate('WorkoutSurvey1');
-            }
-          return;
-        }
-      } catch (error) {
-        console.error('Error loading workouts:', error);
-        // В случае ошибки сети/сервера пытаемся показать последний сохраненный план
-        const storedWeekData = await AsyncStorage.getItem('workout_week_data');
-        if (storedWeekData) {
-          const parsed = JSON.parse(storedWeekData);
-          setWorkouts(parsed);
-        } else {
-          setWorkouts(WEEKLY_WORKOUT_PLAN);
-        }
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadWorkouts();
-  }, [authToken]);
-
-  // Обновляем данные при каждом фокусе экрана (для повторных заходов)
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => {
-      // Просто перезагружаем тренировки при каждом заходе на экран
-      // loadWorkouts сам проверит, есть ли план на сервере
+    console.log('🎬 Запускаю анимацию элементов страницы');
+    fadeAnims.forEach((anim) => anim.setValue(0));
+    fadeAnims.forEach((anim, index) => {
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 450,
+        delay: index * 120,
+        useNativeDriver: true,
+      }).start();
     });
+  }, [fadeAnims]);
 
-    return unsubscribe;
-  }, [navigation]);
-
-  useEffect(() => {
-    const loadCompletionRange = async () => {
-      if (!authToken) {
-        setCompletionRange([]);
-        return;
-      }
-      try {
-        const res = await apiService.getWorkoutCompletionRange(authToken);
-        if (res.success && res.data) {
-          setCompletionRange(res.data);
-        } else {
-          setCompletionRange([]);
-        }
-      } catch (e) {
-        console.error('Failed to load workout completion range:', e);
-        setCompletionRange([]);
-      }
+  const getAnimatedStyle = (index: number) => {
+    const anim = fadeAnims[index] || fadeAnims[Math.min(index, fadeAnims.length - 1)];
+    if (!anim) {
+      console.warn(`⚠️ getAnimatedStyle: нет анимации для индекса ${index}, возвращаю видимый стиль`);
+      return { opacity: 1, transform: [{ translateY: 0 }] };
+    }
+    
+    return {
+      opacity: anim,
+      transform: [
+        {
+          translateY: anim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [20, 0],
+          }),
+        },
+      ],
     };
-    loadCompletionRange();
-  }, [authToken]);
-
-  // Вспомогательные функции
-  const getDayName = (dayIndex: number): string => {
-    const days = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
-    return days[dayIndex];
   };
 
-  const mapLevelToIntensity = (level: string): 'низкая' | 'средняя' | 'высокая' => {
-    const levelLower = level.toLowerCase();
-    if (levelLower.includes('beginner') || levelLower.includes('низк')) return 'низкая';
-    if (levelLower.includes('advanced') || levelLower.includes('высок')) return 'высокая';
-    return 'средняя';
-  };
+  const parseFriendProgress = (progress: FriendData['planProgress']) => {
+    if (!progress) {
+      return { completed: 0, total: 0 };
+    }
 
-  const calculateDuration = (exercises: any[]): string => {
-    const minutes = exercises.length * 5;
-    return `${minutes} ${t('workouts.main.minutes')}`;
-  };
-
-  const estimateCalories = (exerciseCount: number, level: string): number => {
-    const baseCalories = exerciseCount * 50;
-    const levelMultiplier = level.includes('beginner') ? 0.8 : level.includes('advanced') ? 1.2 : 1;
-    return Math.round(baseCalories * levelMultiplier);
-  };
-
-  // Проверка опроса теперь встроена в loadWorkouts, этот useEffect не нужен
-
-  const dayShort: Record<string, string> = {
-    Понедельник: 'Пн',
-    Вторник: 'Вт',
-    Среда: 'Ср',
-    Четверг: 'Чт',
-    Пятница: 'Пт',
-    Суббота: 'Сб',
-    Воскресенье: 'Вс',
-  };
-
-  const dayNames = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
-  const dayNamesShort = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-
-  // Получаем сегодняшний день недели (0 = воскресенье, 1 = понедельник, ...)
-  const today = new Date();
-  const todayDayOfWeek = today.getDay(); // 0-6
-  const todayDayIndex = todayDayOfWeek === 0 ? 6 : todayDayOfWeek - 1; // Конвертируем в 0-6 (понедельник = 0)
-
-  // Создаем массив из 7 дней недели
-  const [completedDates, setCompletedDates] = useState<string[]>([]);
-
-  // weekDays строим строго по датам, которые вернул бэкенд (workout.date),
-  // без пересчёта по дням недели и без хардкода
-  const weekDays = workouts.map((workout) => {
-    const dateString = workout.id.replace('workout-', '');
-    const workoutDate = new Date(dateString);
-    const workoutDayOfWeek = workoutDate.getDay(); // 0 (вс) - 6 (сб)
-      const workoutDayIndex = workoutDayOfWeek === 0 ? 6 : workoutDayOfWeek - 1;
-    const isCompletedForDate = completedDates.includes(dateString);
-
-      return {
-        id: workout.id,
-      day: dayNamesShort[workoutDayIndex],
-        name: workout.label,
-        isRest: workout.isRest || false,
-      completed: isCompletedForDate,
-      isToday: workoutDayIndex === todayDayIndex,
-      date: dateString,
-    };
-  });
-
-  const activeWorkoutsCount = workouts.filter((w) => !w.isRest).length;
-  const allWorkoutsCompleted =
-    activeWorkoutsCount > 0 &&
-    workouts
-      .filter((w) => !w.isRest)
-      .every((w) => completedDates.includes(w.id.replace('workout-', '')));
-
-  useEffect(() => {
-    const syncPlanMeta = async () => {
-      try {
-        const surveyDataStr = await AsyncStorage.getItem('workout_survey_data');
-        const surveyData = surveyDataStr ? JSON.parse(surveyDataStr) : null;
-        const derivedFrequency =
-          surveyData?.workoutFrequency ||
-          (activeWorkoutsCount > 0 ? activeWorkoutsCount : undefined);
-        const derivedType = surveyData?.workoutLocation;
-        const derivedGoal = userProfile?.goal || surveyData?.goal;
-
-        setWorkoutPlan((prev) => ({
-          type: derivedType || prev.type,
-          frequency: derivedFrequency || prev.frequency,
-          goal: derivedGoal || prev.goal,
-        }));
-      } catch (error) {
-        console.error('Failed to sync workout plan meta:', error);
+    if (typeof progress === 'string') {
+      const parts = progress.split(/[\\/]/).map((value) => Number(value.trim()));
+      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        return { completed: parts[0], total: parts[1] };
       }
+      return { completed: 0, total: 0 };
+    }
+
+    return {
+      completed: Number(progress.completed) || 0,
+      total: Number(progress.total) || 0,
     };
+  };
 
-    syncPlanMeta();
-  }, [userProfile, workouts, activeWorkoutsCount]);
+  const fetchFriends = useCallback(async (force = false) => {
+    if (!authToken) return;
 
-  // Загружаем локально завершенные тренировки, чтобы подсветить дни в расписании
-  useEffect(() => {
-    const loadCompletedDates = async () => {
-      try {
-        const stored = await AsyncStorage.getItem('completed_workouts');
-        const parsed: string[] = stored ? JSON.parse(stored) : [];
-        setCompletedDates(parsed);
-      } catch (e) {
-        console.error('Failed to load completed workouts from storage:', e);
-      }
-    };
-
-    const unsubscribe = navigation.addListener('focus', loadCompletedDates);
-    loadCompletedDates();
-
-    return unsubscribe;
-  }, [navigation]);
-
-  // Загружаем диапазон завершений для графика
-  const loadCompletionRange = useCallback(async () => {
-    if (!authToken) {
-      setCompletionRange([]);
+    if (friendsLoaded && !force) {
       return;
     }
+
+    setIsLoadingFriends(true);
+    setFriendsError(null);
+
     try {
-      const today = new Date();
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-      const startStr = start.toISOString().slice(0, 10);
-      const endStr = end.toISOString().slice(0, 10);
+      const response = await apiService.getFriends(authToken);
 
-      const res = await apiService.getWorkoutCompletionRange(authToken, startStr, endStr);
-      console.log('📈 completionRange API response:', JSON.stringify(res, null, 2));
-
-      if (res.success && Array.isArray(res.data)) {
-        const normalized = res.data
-          .map((item) => {
-            const date = item?.date || (item as any)?.workoutDate || (item as any)?.day;
-            if (!date) return null;
-
-            const completedRaw =
-              typeof item?.completed === 'boolean'
-                ? item.completed
-                : (item as any)?.workoutsCompleted ??
-                  (item as any)?.completedCount ??
-                  (item as any)?.count ??
-                  (item as any)?.total ??
-                  0;
-
-            return {
-              date,
-              completed: Boolean(completedRaw && Number(completedRaw) > 0),
-            };
-          })
-          .filter(Boolean) as { date: string; completed: boolean }[];
-
-        const fallbackFromLocal =
-          normalized.length === 0 && completedDates.length > 0
-            ? completedDates.map((d) => ({ date: d, completed: true }))
-            : [];
-
-        const merged = normalized.length > 0 ? normalized : fallbackFromLocal;
-
-        merged.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-        console.log('📊 completionRange normalized:', merged);
-        setCompletionRange(merged);
+      if (response.success) {
+        const friendsData = response.data || [];
+        setFriends(friendsData);
+        setFriendsLoaded(true);
       } else {
-        if (completedDates.length > 0) {
-          const fallback = completedDates
-            .map((d) => ({ date: d, completed: true }))
-            .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-          console.log('📊 completionRange fallback (local completedDates):', fallback);
-          setCompletionRange(fallback);
-        } else {
-          setCompletionRange([]);
-        }
+        setFriendsError(response.error || t('profile.loadingError'));
       }
-    } catch (e) {
-      console.error('Failed to load workout completion range:', e);
-      if (completedDates.length > 0) {
-        const fallback = completedDates
-          .map((d) => ({ date: d, completed: true }))
-          .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-        console.log('📊 completionRange fallback after error:', fallback);
-        setCompletionRange(fallback);
+    } catch (error: any) {
+      setFriendsError(error.message || t('profile.loadingError'));
+    } finally {
+      setIsLoadingFriends(false);
+    }
+  }, [authToken, friendsLoaded, t]);
+
+  const fetchReferralLink = useCallback(async (force = false) => {
+    if (!authToken) return;
+
+    if (referralLoaded && !force) {
+      return;
+    }
+
+    setIsLoadingReferral(true);
+
+    try {
+      const response = await apiService.getFriendsReferralLink(authToken);
+      console.log('📱 Referral API response:', response);
+
+      if (response.success && response.data) {
+        setReferralInfo(response.data);
+        setReferralLoaded(true);
+        console.log('✅ Referral info loaded:', response.data);
       } else {
-        setCompletionRange([]);
+        console.error('❌ Failed to load referral link:', response.error);
       }
+    } catch (error) {
+      console.error('Error loading referral link:', error);
+    } finally {
+      setIsLoadingReferral(false);
     }
-  }, [authToken, completedDates]);
+  }, [authToken, referralLoaded]);
 
-  useEffect(() => {
-    loadCompletionRange();
-  }, [loadCompletionRange]);
+  const handleAcceptInvite = async () => {
+    if (!inviteCode.trim()) {
+      Alert.alert(t('profile.enterCode'), t('profile.enterCodeText'));
+      return;
+    }
+    if (!authToken) return;
 
-  useFocusEffect(
-    useCallback(() => {
-      loadCompletionRange();
-    }, [loadCompletionRange])
-  );
+    setIsAcceptingInvite(true);
+    setInviteStatus(null);
 
-  // Прогресс по завершённым тренировкам
-  const completedCount = completionRange.filter((c) => c.completed).length;
-  const targetWeekly = workoutPlan.frequency || activeWorkoutsCount || 3;
-  const progressValue = targetWeekly > 0 ? Math.min(completedCount / targetWeekly, 1) : 0;
+    try {
+      const response = await apiService.acceptFriendInvite(authToken, inviteCode.trim());
 
-  const progressAnim = useRef(new Animated.Value(0)).current;
-
-  useFocusEffect(
-    useCallback(() => {
-      Animated.timing(progressAnim, {
-        toValue: progressValue,
-        duration: 800,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
-    }, [progressValue, progressAnim])
-  );
-
-
-  // Форматируем дату тренировки в человекочитаемый вид (например, "12 декабря")
-  const formatWorkoutDate = (dateString: string | null): string => {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return '';
-
-    const months = [
-      'января',
-      'февраля',
-      'марта',
-      'апреля',
-      'мая',
-      'июня',
-      'июля',
-      'августа',
-      'сентября',
-      'октября',
-      'ноября',
-      'декабря',
-    ];
-
-    const day = date.getDate();
-    const month = months[date.getMonth()] || '';
-    return `${day} ${month}`;
+      if (response.success) {
+        setInviteStatus(t('profile.inviteSuccess'));
+        setInviteCode('');
+        
+        setTimeout(() => {
+          fetchFriends(true);
+        }, 500);
+      } else {
+        setInviteStatus(response.error || t('profile.inviteFailed'));
+      }
+    } catch (error: any) {
+      console.error('Accept invite error:', error);
+      setInviteStatus(error.message || t('profile.inviteFailed'));
+    } finally {
+      setIsAcceptingInvite(false);
+    }
   };
 
-  // Выбираем фон для фокуса тренировки
-  const getFocusBackground = (focus?: string) => {
-    if (!focus) return null;
-    const lower = focus.toLowerCase();
-
-    const men = {
-      chest: require('../../assets/gym_men/breasts.png'),
-      back: require('../../assets/gym_men/back.png'),
-      shoulders: require('../../assets/gym_men/shoulders.png'),
-      legs: require('../../assets/gym_men/legs.png'),
-      arms: require('../../assets/gym_men/hands.png'),
-      abs: require('../../assets/gym_men/abs.png'),
-    };
-
-    const women = {
-      back: require('../../assets/gym_women/back-bg.jpg'),
-      shoulders: require('../../assets/gym_women/shoulder-bg.jpg'),
-      legs: require('../../assets/gym_women/legs-bg.jpg'),
-      arms: require('../../assets/gym_women/hands-bg.png'),
-      glutes: require('../../assets/gym_women/popa-bg.png'),
-      abs: require('../../assets/gym_women/abs-bg.png'),
-    };
-
-    const set = isFemale ? women : men;
-
-    if (lower.includes('груд') || lower.includes('chest')) {
-      return (set as any).chest || men.chest;
-    }
-    if (lower.includes('спина') || lower.includes('back')) {
-      return set.back;
-    }
-    if (lower.includes('плеч') || lower.includes('shoulder')) {
-      return set.shoulders || set.back;
-    }
-    if (lower.includes('ног') || lower.includes('legs') || lower.includes('lower')) {
-      return set.legs;
-    }
-    if (lower.includes('рук') || lower.includes('arms')) {
-      return set.arms;
-    }
-    if (lower.includes('ягод') || lower.includes('glute')) {
-      return (set as any).glutes || set.legs;
-    }
-    if (lower.includes('пресс') || lower.includes('abs') || lower.includes('core')) {
-      return set.abs;
-    }
-
-    return set.abs || men.abs;
-  };
-
-  // Локализуем название фокуса (arms, legs, back и т.д.) под язык пользователя
-  const getLocalizedFocusLabel = (focus?: string): string => {
-    if (!focus) return '';
-    const key = focus.toLowerCase();
-
-    const mapRu: Record<string, string> = {
-      arms: 'Руки',
-      legs: 'Ноги',
-      back: 'Спина',
-      chest: 'Грудь',
-      shoulders: 'Плечи',
-      abs: 'Пресс',
-      core: 'Кор',
-      full_body: 'Все тело',
-    };
-
-    const mapEn: Record<string, string> = {
-      arms: 'Arms',
-      legs: 'Legs',
-      back: 'Back',
-      chest: 'Chest',
-      shoulders: 'Shoulders',
-      abs: 'Abs',
-      core: 'Core',
-      full_body: 'Full body',
-    };
-
-    const mapKz: Record<string, string> = {
-      arms: 'Қолдар',
-      legs: 'Аяқтар',
-      back: 'Арқа',
-      chest: 'Кеуде',
-      shoulders: 'Иықтар',
-      abs: 'Пресс',
-      core: 'Ядро',
-      full_body: 'Толық дене',
-    };
-
-    const dict =
-      language === 'ru' ? mapRu :
-      language === 'kz' ? mapKz :
-      mapEn;
-
-    return dict[key] || capitalizeFirst(focus);
-  };
-
-  const renderWeekPlan = () => (
-    <View style={styles.card}>
-          <View style={styles.weekPlanHeader}>
-            <View style={styles.weekPlanHeaderLeft}>
-              <Text style={styles.cardTitle}>Расписание на неделю</Text>
-            </View>
-        <TouchableOpacity 
-          style={styles.editIconButton}
-          onPress={() => {
-            const parentNavigator = navigation.getParent();
-            if (parentNavigator) {
-              parentNavigator.navigate('WorkoutSurvey1');
-            } else {
-              navigation.navigate('WorkoutSurvey1');
-            }
-          }}
-          activeOpacity={0.8}
-        >
-          <Edit3 size={20} color="#111827" strokeWidth={2.2} />
-        </TouchableOpacity>
-    </View>
+  const handleCopyReferral = async () => {
+    if (!referralCode) return;
+    
+    try {
+      await Clipboard.setStringAsync(referralCode);
       
-      <View style={styles.weekDaysContainer}>
-        {weekDays.map((item, index) => {
-          const workout = workouts.find(w => w.id === item.id);
-          const isLast = index === weekDays.length - 1;
-          const focusBackground = workout ? getFocusBackground(workout.focus) : null;
-          
-          const content = (
-            <View
-          style={[
-            styles.dayItem,
-                item.isToday && !item.completed && styles.dayItemToday,
-                item.isToday && item.completed && styles.dayItemTodayCompleted,
-            item.isRest && styles.dayItemRest,
-                isLast && styles.dayItemLast,
-          ]}
-        >
-          <View style={styles.dayLeft}>
-            <View style={[
-              styles.dayCircle,
-              item.completed && styles.dayCircleCompleted,
-              item.isToday && styles.dayCircleToday,
-              item.isRest && styles.dayCircleRest,
-            ]}>
-              {item.completed ? (
-                <Text style={styles.checkmark}>✓</Text>
-              ) : (
-                <Text style={[
-                  styles.dayText,
-                  item.isToday && styles.dayTextToday,
-                ]}>{item.day}</Text>
-              )}
-            </View>
-            <View style={styles.dayInfo}>
-                  {/* Фокус в виде маленького бейджа сверху, наподобие "Aerobics" */}
-                  {!item.isRest && workout?.focus && (
-                    <View style={styles.dayFocusBadge}>
-                      <Text style={styles.dayFocusText}>{getLocalizedFocusLabel(workout.focus)}</Text>
-                    </View>
-                  )}
-                  <Text 
-                    style={[
-                styles.dayName,
-                item.isRest && styles.dayNameRest,
-                      item.isToday && styles.dayNameToday,
-                    ]}
-                    numberOfLines={1}
-                  >
-                {item.name}
-              </Text>
-                  {!item.isRest && workout && (
-                    <View style={styles.dayMetaContainer}>
-                      <View style={styles.dayDurationBadge}>
-                        <Text style={styles.dayDuration}>{workout.duration}</Text>
-                      </View>
-                      {item.date && (
-                        <View style={styles.dayDateBadge}>
-                          <Text style={styles.dayDateText}>{formatWorkoutDate(item.date)}</Text>
-                        </View>
-                      )}
-                    </View>
-              )}
-            </View>
-          </View>
-          {!item.isRest && (
-                <View style={styles.playButtonContainer}>
-                  <LinearGradient
-                    colors={['#F97316', '#FB923C']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.playButtonGradient}
-                  >
-                    <Play size={20} color="#FFFFFF" strokeWidth={2.5} />
-                  </LinearGradient>
-                  </View>
-              )}
-                </View>
-          );
-
-          return (
-            <TouchableOpacity
-              key={index}
-              disabled={item.isRest}
-              onPress={() => {
-                if (!item.isRest) {
-                  navigation.navigate('WorkoutDetail', { workoutId: item.id, workoutDate: item.date });
-                }
-              }}
-              activeOpacity={0.85}
-            >
-              {focusBackground && !item.isRest ? (
-                <ImageBackground
-                  source={focusBackground}
-                  style={styles.dayBackground}
-                  imageStyle={styles.dayBackgroundImage}
-                >
-                  <View style={styles.dayBackgroundOverlay} />
-                  {content}
-                </ImageBackground>
-              ) : (
-                content
-          )}
-        </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {allWorkoutsCompleted && (
-        <TouchableOpacity
-          style={styles.tryOtherButton}
-          activeOpacity={0.9}
-          onPress={() => {
-            const parentNavigator = navigation.getParent();
-            if (parentNavigator) {
-              parentNavigator.navigate('WorkoutSurvey1');
-            } else {
-              navigation.navigate('WorkoutSurvey1');
-            }
-          }}
-        >
-          <LinearGradient
-            colors={['#111827', '#020617']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.tryOtherButtonGradient}
-          >
-            <Text style={styles.tryOtherButtonText}>Попробовать другие тренировки</Text>
-          </LinearGradient>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
-
-  // Акцентные цвета по полу
-  const isFemale =
-    userProfile?.gender &&
-    (userProfile.gender.toLowerCase().includes('жен') || userProfile.gender.toLowerCase() === 'female');
-  const accentColor = isFemale ? '#F472B6' : '#F97316';
-  const accentGradient = isFemale
-    ? ['rgba(244,114,182,0.16)', 'rgba(244,114,182,0.08)']
-    : ['rgba(249,115,22,0.16)', 'rgba(249,115,22,0.08)'];
-  const accentSoftBg = isFemale ? 'rgba(244,114,182,0.12)' : 'rgba(249,115,22,0.12)';
-  const accentSoftBorder = isFemale ? 'rgba(244,114,182,0.35)' : 'rgba(249,115,22,0.35)';
-
-  // Топовые фокусы недели по количеству тренировок
-  const focusCounts = workouts
-    .filter((w) => !w.isRest && w.focus)
-    .reduce((acc, workout) => {
-      const key = (workout.focus || '').toLowerCase();
-      acc[key] = (acc[key] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
-
-  const focusKeysSorted = Object.entries(focusCounts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([key]) => key);
-
-  const focusBadges = (focusKeysSorted.length > 0 ? focusKeysSorted : ['full_body'])
-    .slice(0, 3)
-    .map(getLocalizedFocusLabel);
-
-  // Круговой прогресс для статистики
-  const renderChart = (customSize?: number) => {
-    const size = customSize ?? scaleWidth(190);
-    const stroke = 16;
-    const radius = (size - stroke) / 2;
-    const circumference = 2 * Math.PI * radius;
-    const animatedStroke = progressAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [circumference, 0],
-    });
-
-    return (
-      <View style={styles.circleWrapper}>
-        <Svg width={size} height={size}>
-          <Defs>
-            <SvgLinearGradient id="circleGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-              <Stop offset="0%" stopColor={accentColor} stopOpacity="0.9" />
-              <Stop offset="100%" stopColor={accentColor} stopOpacity="0.7" />
-            </SvgLinearGradient>
-          </Defs>
-          <Circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke="#E5E7EB"
-            strokeWidth={stroke}
-            fill="none"
-          />
-          <AnimatedCircle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke="url(#circleGradient)"
-            strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${circumference} ${circumference}`}
-            strokeDashoffset={animatedStroke}
-            fill="none"
-            rotation="-90"
-            originX={size / 2}
-            originY={size / 2}
-          />
-        </Svg>
-        <View style={styles.circleCenter}>
-          <Text style={[styles.circleValue, { color: accentColor }]}>
-            {completedCount}/{targetWeekly || '?'}
-          </Text>
-          <Text style={styles.circleLabel}>{t('workouts.main.completed') || 'Выполнено'}</Text>
-        </View>
-      </View>
-    );
+      setShowCopyNotification(true);
+      copyNotificationAnim.setValue(0);
+      
+      Animated.sequence([
+        Animated.spring(copyNotificationAnim, {
+          toValue: 1,
+          tension: 50,
+          friction: 7,
+          useNativeDriver: true,
+        }),
+        Animated.delay(2000),
+        Animated.timing(copyNotificationAnim, {
+          toValue: 0,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setShowCopyNotification(false);
+      });
+    } catch (error) {
+      console.error('Copy error:', error);
+      Alert.alert(t('profile.copyError'), t('profile.copyErrorText'));
+    }
   };
 
-  const displayedFrequency = workoutPlan.frequency || activeWorkoutsCount || 0;
-  const displayedGoal =
-    (workoutPlan.goal && workoutPlan.goal.trim().length > 0 && workoutPlan.goal) ||
-    (userProfile?.goal && userProfile.goal.trim().length > 0 && userProfile.goal) ||
-    (t('workouts.main.goalFallback') as string);
+  const handleShareLink = async () => {
+    try {
+      const shareText = `${t('profile.shareMessage')}\n\n${referralLink}`;
+      await Share.share({
+        message: shareText,
+      });
+    } catch (error) {
+      console.log(error);
+    }
+  };
 
-  const renderStatsCard = () => (
-    <View style={styles.statsCard}>
-      <View style={styles.statsHeader}>
-        <View style={styles.statsHeaderLeft}>
-          <View style={styles.statsIconContainer}>
-            <TrendingUp size={22} color={accentColor} strokeWidth={2.5} />
-          </View>
-          <Text style={styles.statsCardTitle}>
-            {t('workouts.main.statsTitle') as string}
-          </Text>
-        </View>
-      </View>
+  // Загружаем данные при монтировании
+  useEffect(() => {
+    if (authToken) {
+      if (!friendsLoaded) {
+        fetchFriends();
+      }
+      if (!referralLoaded) {
+        fetchReferralLink();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken]);
 
-      <View style={styles.statsContentRow}>
-        <View style={styles.statsProgress}>{renderChart(scaleWidth(170))}</View>
+  const renderFriendCard = (friend: FriendData, index: number) => {
+    try {
+      if (!friend || !friend.name) {
+        return null;
+      }
+      
+      const initials = friend.name?.trim()?.charAt(0)?.toUpperCase() || '•';
+      
+      // Вычисляем прогресс по весу в зависимости от цели
+      const calculateWeightProgress = () => {
+        const current = parseFloat(String(friend.currentWeight || '0'));
+        const target = parseFloat(String(friend.targetWeight || '0'));
+        const goal = String(friend.goal || '').toLowerCase();
+        
+        if (!current || !target || isNaN(current) || isNaN(target)) return null;
+        
+        const weightUnit = getWeightUnit();
+        
+        // Для набора массы: показываем сколько осталось набрать (целевой - текущий)
+        // Пример: текущий 60кг, целевой 65кг → "+5кг" (осталось набрать 5кг)
+        if (goal.includes('gain') || goal.includes('набор') || goal.includes('масс')) {
+          const remaining = target - current;
+          const displayRemaining = language === 'en' ? convertKgToLbs(Math.abs(remaining)) : Math.abs(remaining).toFixed(1);
+          if (remaining > 0) return `+${displayRemaining}${weightUnit}`; // Осталось набрать
+          if (remaining < 0) return `-${displayRemaining}${weightUnit}`; // Перебрал (отрицательное)
+          return `0${weightUnit}`; // Достиг цели
+        }
+        
+        // Для похудения: показываем сколько осталось сбросить (текущий - целевой)
+        // Пример: текущий 80кг, целевой 75кг → "-5кг" (осталось сбросить 5кг)
+        if (goal.includes('lose') || goal.includes('похуд') || goal.includes('сниж')) {
+          const remaining = current - target;
+          const displayRemaining = language === 'en' ? convertKgToLbs(Math.abs(remaining)) : Math.abs(remaining).toFixed(1);
+          if (remaining > 0) return `-${displayRemaining}${weightUnit}`; // Осталось сбросить
+          if (remaining < 0) return `+${displayRemaining}${weightUnit}`; // Недостает веса
+          return `0${weightUnit}`; // Достиг цели
+        }
+        
+        // Для поддержания веса: показываем разницу
+        const diff = target - current;
+        return diff !== 0 ? `${diff > 0 ? '+' : ''}${diff.toFixed(1)}${weightUnit}` : `0${weightUnit}`;
+      };
+      
+      const weightProgressText = calculateWeightProgress();
+      const planProgressText = weightProgressText || '—';
+      
+      // Прогресс калорий
+      const caloriesProgress = friend.caloriesProgress || 0;
+      const todayCalories = friend.todayCalories || 0;
+      const dailyCalories = friend.caloriesPerDay || 0;
+      const caloriesProgressPercent = Math.min(100, Math.max(0, caloriesProgress));
 
-        <View style={styles.statsInfo}>
-          <View style={[styles.infoBlock, { backgroundColor: accentSoftBg, borderColor: accentSoftBorder }]}>
-            <Text style={styles.infoLabel}>Тренировок в неделю</Text>
-            <Text style={[styles.infoValue, { color: accentColor }]}>{displayedFrequency}</Text>
-            <Text style={styles.infoSubtext}>Держим стабильный ритм</Text>
-          </View>
+      const friendKey = friend.id || `${friend.name}-${index}`;
 
-          <View style={[styles.infoBlock, styles.infoBlockSecondary]}>
-            <Text style={styles.infoLabel}>Фокус на мышцы</Text>
-            <View style={styles.focusChipsRow}>
-              {focusBadges.map((label) => (
-                <View
-                  key={label}
-                  style={[
-                    styles.focusChip,
-                    { backgroundColor: accentSoftBg, borderColor: accentSoftBorder },
-                  ]}
-                >
-                  <View style={[styles.focusDot, { backgroundColor: accentColor }]} />
-                  <Text style={styles.focusChipText}>{label}</Text>
-                </View>
-              ))}
+      return (
+        <View key={friendKey} style={styles.friendCard}>
+          <View style={styles.friendHeader}>
+            <View style={styles.friendAvatar}>
+              <Text style={styles.friendAvatarText}>{initials}</Text>
             </View>
-            <Text style={styles.infoSubtext}>Балансируем нагрузку по неделе</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.friendName}>{friend.name}</Text>
+              <Text style={styles.friendGoal}>{String(t('profile.goal'))}: {translateGoal(friend.goal)}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.friendTrend}>
+                {planProgressText}
+              </Text>
+            </View>
+          </View>
+
+          {/* Прогресс калорий */}
+          <View style={styles.friendStatsRow}>
+            <Text style={styles.friendStatsText}>
+              {todayCalories} / {dailyCalories} {t('profile.caloriesPerDay')}
+            </Text>
+            <Text style={styles.friendProgressPercent}>
+              {Math.round(caloriesProgressPercent)}%
+            </Text>
+          </View>
+
+          {/* Прогресс бар калорий */}
+          <View style={styles.friendProgressTrack}>
+            <LinearGradient
+              colors={['#EB6C3E', '#FF8C5A', '#EB6C3E']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={[
+                styles.friendProgressIndicator, 
+                { width: `${caloriesProgressPercent}%` }
+              ]}
+            />
+          </View>
+
+          {/* Вес */}
+          <View style={styles.friendActivityRow}>
+            <View style={styles.friendActivityBubble}>
+              <View style={styles.friendActivityDot} />
+              <Text style={styles.friendActivityText}>
+                {String(t('profile.currentWeightLabel'))}: {friend.currentWeight ? `${formatWeight(friend.currentWeight)} ${getWeightUnit()}` : '—'}
+                {friend.targetWeight ? ` → ${formatWeight(friend.targetWeight)} ${getWeightUnit()}` : ''}
+              </Text>
+            </View>
           </View>
         </View>
-      </View>
-    </View>
-  );
+      );
+    } catch (error: any) {
+      return null;
+    }
+  };
 
-  if (isLoading) {
-    return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <ScrollView 
-          style={styles.scrollView}
-          showsVerticalScrollIndicator={false}
+  const renderReferralCard = () => (
+    <Animated.View style={[styles.inviteCard, getAnimatedStyle(1)]}>
+      <View style={styles.inviteHeader}>
+        <View>
+          <Text style={styles.inviteTitle}>{t('profile.inviteFriends')}</Text>
+          <Text style={styles.inviteSubtitle}>{t('profile.inviteFriendsSubtitle')}</Text>
+        </View>
+      </View>
+
+      <View style={styles.referralCodeRow}>
+        <View style={styles.referralCodeBox}>
+          <Text style={styles.referralCodeLabel}>{t('profile.myCode')}</Text>
+          <View style={styles.referralCodeValueRow}>
+            <Text style={styles.referralCodeValue}>
+              {isLoadingReferral ? '...' : referralCode || '—'}
+            </Text>
+            <TouchableOpacity
+              style={styles.copyIconButton}
+              onPress={handleCopyReferral}
+              disabled={!referralCode || isLoadingReferral}
+              activeOpacity={0.7}
+            >
+              <Copy size={18} color={COLORS.primary} />
+            </TouchableOpacity>
+          </View>
+        </View>
+        <TouchableOpacity
+          style={styles.shareButton}
+          onPress={handleShareLink}
+          disabled={isLoadingReferral}
+          activeOpacity={0.7}
         >
-          <View style={styles.header}>
-            <SkeletonLoader width={200} height={32} borderRadius={8} />
-          </View>
+          <Share2 size={18} color={COLORS.primary} />
+        </TouchableOpacity>
+      </View>
 
-          {/* Skeleton для stats */}
-          <View style={[styles.skeletonCard, { marginHorizontal: 24, marginBottom: 16 }]}>
-            <SkeletonLoader width={100} height={20} borderRadius={6} style={{ marginBottom: 16 }} />
-            <SkeletonLoader width="100%" height={120} borderRadius={12} style={{ marginBottom: 16 }} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-              {[1, 2].map((i) => (
-                <View key={i} style={{ flex: 1, alignItems: 'center' }}>
-                <SkeletonLoader width={40} height={40} borderRadius={20} style={{ marginBottom: 8 }} />
-                <SkeletonLoader width={50} height={24} borderRadius={8} style={{ marginBottom: 4 }} />
-                  <SkeletonLoader width="60%" height={14} borderRadius={6} style={{ marginBottom: 2 }} />
-                  <SkeletonLoader width="70%" height={12} borderRadius={6} />
-              </View>
-              ))}
-            </View>
-          </View>
+      <View style={styles.referralInputRow}>
+        <TextInput
+          style={styles.referralInput}
+          placeholder={t('profile.friendCode')}
+          placeholderTextColor="rgba(65,77,84,0.5)"
+          value={inviteCode}
+          onChangeText={setInviteCode}
+        />
+        <TouchableOpacity
+          style={[styles.primaryButton, styles.acceptButton]}
+          onPress={handleAcceptInvite}
+          disabled={isAcceptingInvite}
+        >
+          <Text style={styles.primaryButtonText}>{isAcceptingInvite ? t('profile.accepting') : t('profile.accept')}</Text>
+        </TouchableOpacity>
+      </View>
 
-          {/* Skeleton для week plan */}
-          <View style={[styles.skeletonCard, { marginHorizontal: 24, marginBottom: 16 }]}>
-            <SkeletonLoader width={180} height={20} borderRadius={6} style={{ marginBottom: 16 }} />
-            <View style={{ backgroundColor: '#F8F9FA', borderRadius: 16, padding: 16, marginBottom: 16 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginBottom: 12 }}>
-                <View style={{ alignItems: 'center' }}>
-                  <SkeletonLoader width={40} height={20} borderRadius={8} style={{ marginBottom: 4 }} />
-                  <SkeletonLoader width={80} height={12} borderRadius={6} />
-                </View>
-                <View style={{ alignItems: 'center' }}>
-                  <SkeletonLoader width={40} height={20} borderRadius={8} style={{ marginBottom: 4 }} />
-                  <SkeletonLoader width={80} height={12} borderRadius={6} />
-                </View>
-              </View>
-              <SkeletonLoader width="100%" height={40} borderRadius={12} />
-            </View>
-            {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-              <View key={i} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
-                <SkeletonLoader width={48} height={48} borderRadius={24} style={{ marginRight: 16 }} />
-                <View style={{ flex: 1 }}>
-                  <SkeletonLoader width="60%" height={16} borderRadius={6} style={{ marginBottom: 6 }} />
-                  <SkeletonLoader width="40%" height={14} borderRadius={6} />
-                </View>
-                <SkeletonLoader width={24} height={24} borderRadius={12} />
-              </View>
-            ))}
-    </View>
-
-        </ScrollView>
-      </SafeAreaView>
+      {inviteStatus ? <Text style={styles.inviteStatus}>{inviteStatus}</Text> : null}
+    </Animated.View>
   );
-  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -886,14 +448,90 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Text style={styles.pageTitle}>{t('tabs.workouts')}</Text>
+          <Text style={styles.pageTitle}>{t('tabs.friends')}</Text>
         </View>
 
-        {renderStatsCard()}
-        {renderWeekPlan()}
+        <Animated.View style={[styles.friendsHeading, getAnimatedStyle(0)]}>
+          <View>
+            <Text style={styles.friendsHeadingTitle}>{t('profile.friendsProgress')}</Text>
+            <Text style={styles.friendsHeadingSubtitle}>
+              {t('profile.friendsProgressSubtitle')}
+            </Text>
+          </View>
+        </Animated.View>
+
+        {renderReferralCard()}
+
+        {friendsError ? <Text style={styles.errorText}>{friendsError}</Text> : null}
+
+        {isLoadingFriends ? (
+          <View style={styles.skeletonContainer}>
+            {[1, 2, 3].map((i) => (
+              <View key={i} style={styles.friendCardSkeleton}>
+                <View style={styles.skeletonHeader}>
+                  <SkeletonLoader width={40} height={40} borderRadius={20} />
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <SkeletonLoader width="60%" height={16} borderRadius={8} style={{ marginBottom: 8 }} />
+                    <SkeletonLoader width="40%" height={12} borderRadius={6} />
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <SkeletonLoader width={50} height={14} borderRadius={6} style={{ marginBottom: 4 }} />
+                    <SkeletonLoader width={70} height={11} borderRadius={5} />
+                  </View>
+                </View>
+                <View style={styles.skeletonStats}>
+                  <SkeletonLoader width="50%" height={14} borderRadius={6} />
+                  <SkeletonLoader width={40} height={14} borderRadius={6} />
+                </View>
+                <SkeletonLoader width="100%" height={8} borderRadius={4} style={{ marginTop: 12 }} />
+                <View style={styles.skeletonActivity}>
+                  <SkeletonLoader width={120} height={24} borderRadius={12} />
+                  <SkeletonLoader width={140} height={24} borderRadius={12} />
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : friendsError ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>{t('profile.loadingError')}</Text>
+            <Text style={styles.emptySubtitle}>{friendsError}</Text>
+          </View>
+        ) : Array.isArray(friends) && friends.length > 0 ? (
+          friends.map((friend, index) => {
+            if (!friend) return null;
+            return renderFriendCard(friend, index + 2);
+          }).filter(Boolean)
+        ) : (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>{t('profile.noFriends')}</Text>
+            <Text style={styles.emptySubtitle}>{t('profile.noFriendsSubtitle')}</Text>
+          </View>
+        )}
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      {/* Уведомление о копировании */}
+      {showCopyNotification && (
+        <Animated.View
+          style={[
+            styles.copyNotification,
+            {
+              opacity: copyNotificationAnim,
+              transform: [
+                {
+                  translateY: copyNotificationAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-20, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Text style={styles.copyNotificationText}>{t('profile.copied')}</Text>
+        </Animated.View>
+      )}
     </SafeAreaView>
   );
 };
@@ -907,621 +545,339 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: scaleHeight(40),
-    paddingHorizontal: scaleWidth(8),
+    paddingBottom: 40,
+    paddingHorizontal: 24,
   },
   header: {
-    paddingHorizontal: getAdaptivePadding(),
-    paddingTop: scaleHeight(20),
-    paddingBottom: scaleHeight(16),
+    paddingTop: 20,
+    paddingBottom: 16,
   },
   pageTitle: {
-    fontSize: scaleFont(32),
+    fontSize: 32,
     fontWeight: '800',
     color: COLORS.text,
   },
-  editIconButton: {
-    width: getAdaptiveIconSize(36),
-    height: getAdaptiveIconSize(36),
-    borderRadius: getAdaptiveIconSize(18),
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.35)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: scaleHeight(2) },
-    shadowOpacity: 0.08,
-    shadowRadius: scaleSize(6),
+  friendsHeading: {
+    marginBottom: 16,
   },
-  weekPlanHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: scaleHeight(16),
+  friendsHeadingTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#414D54',
   },
-  weekPlanHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: scaleSize(10),
+  friendsHeadingSubtitle: {
+    marginTop: 4,
+    fontSize: 14,
+    color: 'rgba(65,77,84,0.65)',
   },
-  programInfoContainer: {
+  inviteCard: {
+    marginTop: 12,
     marginBottom: 20,
-    gap: 12,
-  },
-  programInfoCards: {
-    flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-  },
-  programInfoCard: {
-    flex: 1,
-    borderRadius: getAdaptiveBorderRadius(18),
-    overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: 'rgba(249, 115, 22, 0.15)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: scaleHeight(2) },
-    shadowOpacity: 0.05,
-    shadowRadius: scaleSize(8),
-    elevation: 2,
-    minWidth: '48%',
-  },
-  programInfoCardGradient: {
-    padding: getAdaptivePadding(),
-    minHeight: getAdaptiveCardHeight(90),
-    justifyContent: 'center',
-    width: '100%',
-  },
-  programInfoCardContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-  },
-  programInfoNumber: {
-    fontSize: getAdaptiveFontSize(28),
-    fontWeight: '900',
-    color: '#F97316',
-    marginBottom: scaleHeight(4),
-    letterSpacing: -0.5,
-  },
-  programInfoNumberBlue: {
-    color: '#2563EB',
-    fontSize: getAdaptiveFontSize(18),
-  },
-  programInfoText: {
-    fontSize: getAdaptiveFontSize(12),
-    color: COLORS.textLight,
-    textAlign: 'center',
-    lineHeight: getAdaptiveFontSize(16),
-    fontWeight: '600',
-  },
-  changeProgramButton: {
-    borderRadius: getAdaptiveBorderRadius(16),
-  },
-  changeProgramButtonGradient: {
-    paddingVertical: scaleHeight(16),
-    paddingHorizontal: scaleWidth(20),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  changeProgramButtonText: {
-    fontSize: getAdaptiveFontSize(15),
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: scaleSize(24),
-    padding: scaleSize(18),
-    marginHorizontal: 0,
-    marginBottom: scaleHeight(16),
+    borderRadius: 20,
+    padding: 16,
+    gap: 16,
     borderWidth: 1,
     borderColor: 'rgba(249,250,251,0.18)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: scaleHeight(8) },
-    shadowOpacity: 0.06,
-    shadowRadius: scaleSize(16),
-    elevation: 3,
-    width: '100%',
-    alignSelf: 'stretch',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 4,
   },
-  cardTitle: {
-    fontSize: scaleFont(20),
-    fontWeight: '800',
-    color: COLORS.text,
-    letterSpacing: -0.3,
-  },
-  weekDaysContainer: {
-    gap: scaleHeight(16),
-    width: '100%',
-  },
-  dayItem: {
+  inviteHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: scaleHeight(26),
-    paddingHorizontal: scaleWidth(12),
-    minHeight: getAdaptiveCardHeight(130),
-    width: '100%',
   },
-  dayItemToday: {
-    backgroundColor: 'rgba(249, 115, 22, 0.1)',
-    marginHorizontal: 0,
-    paddingHorizontal: scaleWidth(18),
-    borderRadius: scaleSize(18),
-    borderBottomWidth: 0,
-    borderLeftWidth: scaleWidth(4),
-    borderLeftColor: '#F97316',
-    // marginBottom: scaleHeight(8),
-    // marginTop: scaleHeight(8),
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: scaleHeight(2) },
-    shadowOpacity: 0.1,
-    shadowRadius: scaleSize(8),
-    elevation: 3,
+  inviteTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.text,
   },
-  dayItemTodayCompleted: {
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    // marginHorizontal: scaleWidth(-18),
-    paddingHorizontal: scaleWidth(18),
-    borderRadius: scaleSize(18),
-    borderBottomWidth: 0,
-    borderLeftWidth: scaleWidth(4),
-    borderLeftColor: '#10B981',
-    // marginBottom: scaleHeight(8),
-    // marginTop: scaleHeight(8),
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: scaleHeight(4) },
-    shadowOpacity: 0.35,
-    shadowRadius: scaleSize(10),
-    elevation: 6,
+  inviteSubtitle: {
+    fontSize: 13,
+    color: COLORS.textLight,
+    marginTop: 4,
   },
-  dayItemRest: {
-    opacity: 0.5,
+  referralCodeRow: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
   },
-  dayItemLast: {
-    borderBottomWidth: 0,
+  referralCodeBox: {
+    flex: 1,
+    backgroundColor: 'rgba(65,77,84,0.04)',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.25)',
   },
-  dayLeft: {
+  referralCodeLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textLight,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 6,
+  },
+  referralCodeValueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+    justifyContent: 'space-between',
   },
-  dayCircle: {
-    width: getAdaptiveIconSize(56),
-    height: getAdaptiveIconSize(56),
-    borderRadius: getAdaptiveIconSize(28),
-    backgroundColor: 'rgba(15, 23, 42, 0.06)',
+  referralCodeValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.primary,
+    letterSpacing: 1,
+  },
+  copyIconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(235,108,62,0.1)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: scaleWidth(16),
-    borderWidth: scaleSize(2.5),
-    borderColor: 'rgba(249, 250, 251, 0.25)',
   },
-  dayCircleCompleted: {
-    backgroundColor: '#10B981',
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
+  shareButton: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: 'rgba(235,108,62,0.1)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(235,108,62,0.2)',
+  },
+  referralInputRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  referralInput: {
+    flex: 1,
+    backgroundColor: 'rgba(65,77,84,0.04)',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.text,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.25)',
+  },
+  primaryButton: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  acceptButton: {
+    minWidth: 100,
+  },
+  primaryButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  inviteStatus: {
+    fontSize: 13,
+    color: COLORS.textLight,
+    textAlign: 'center',
+    marginTop: -8,
+  },
+  friendCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 16,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(249,250,251,0.18)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
     elevation: 3,
   },
-  dayCircleToday: {
-    backgroundColor: '#F97316',
-    borderColor: 'rgba(249, 115, 22, 0.4)',
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  dayCircleRest: {
-    backgroundColor: '#F0F0F0',
-  },
-  checkmark: {
-    fontSize: scaleFont(24),
-    color: '#ECFDF5',
-    fontWeight: '700',
-  },
-  dayText: {
-    fontSize: scaleFont(14),
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  dayTextToday: {
-    color: '#FFFFFF',
-  },
-  dayInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  dayName: {
-    fontSize: scaleFont(17),
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: scaleHeight(6),
-    letterSpacing: -0.2,
-  },
-  dayNameToday: {
-    color: '#F97316',
-  },
-  dayNameRest: {
-    color: '#9CA3AF',
-    fontWeight: '500',
-  },
-  dayMetaContainer: {
+  friendHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+  },
+  friendAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  friendAvatarText: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  friendName: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  friendGoal: {
+    fontSize: 13,
+    color: COLORS.textLight,
+    marginTop: 2,
+  },
+  friendTrend: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  friendTrendCaption: {
+    fontSize: 11,
+    color: COLORS.textLight,
+    marginTop: 2,
+  },
+  friendStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  friendStatsText: {
+    fontSize: 13,
+    color: COLORS.textLight,
+    flex: 1,
+  },
+  friendProgressPercent: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  friendProgressTrack: {
+    height: 8,
+    backgroundColor: 'rgba(235,108,62,0.15)',
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  friendProgressIndicator: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  friendActivityRow: {
+    flexDirection: 'row',
     gap: 8,
     flexWrap: 'wrap',
   },
-  dayDurationBadge: {
-    backgroundColor: 'rgba(15, 23, 42, 0.18)',
-    paddingHorizontal: scaleWidth(10),
-    paddingVertical: scaleHeight(4),
-    borderRadius: scaleSize(8),
-    borderWidth: 1,
-    borderColor: 'rgba(249, 250, 251, 0.3)',
-  },
-  dayDuration: {
-    fontSize: scaleFont(12),
-    color: '#F9FAFB',
-    fontWeight: '700',
-  },
-  dayDateBadge: {
-    backgroundColor: 'rgba(15, 23, 42, 0.24)',
-    paddingHorizontal: scaleWidth(10),
-    paddingVertical: scaleHeight(4),
-    borderRadius: scaleSize(8),
-    borderWidth: 1,
-    borderColor: 'rgba(249, 250, 251, 0.24)',
-  },
-  dayDateText: {
-    fontSize: scaleFont(12),
-    color: '#E5E7EB',
-    fontWeight: '600',
-  },
-  dayBackground: {
-    borderRadius: 18,
-    marginHorizontal: 0,
-    marginBottom: 0,
-    overflow: 'hidden',
-    width: '100%',
-  },
-  dayBackgroundImage: {
-    resizeMode: 'cover',
-  },
-  dayBackgroundOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
-  },
-  dayFocusBadge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: scaleWidth(10),
-    paddingVertical: scaleHeight(4),
-    borderRadius: 999,
-    backgroundColor: 'rgba(15, 23, 42, 0.7)',
-    marginBottom: scaleHeight(6),
-  },
-  dayFocusText: {
-    fontSize: scaleFont(11),
-    fontWeight: '600',
-    color: '#E5E7EB',
-    letterSpacing: 0.2,
-  },
-  playButtonContainer: {
-    width: getAdaptiveIconSize(56),
-    height: getAdaptiveIconSize(56),
-    borderRadius: getAdaptiveIconSize(28),
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  playButtonGradient: {
-    width: getAdaptiveIconSize(56),
-    height: getAdaptiveIconSize(56),
-    borderRadius: getAdaptiveIconSize(28),
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: scaleHeight(4) },
-    shadowOpacity: 0.4,
-    shadowRadius: scaleSize(10),
-  },
-  tryOtherButton: {
-    marginTop: scaleHeight(16),
-    borderRadius: scaleSize(18),
-    overflow: 'hidden',
-  },
-  tryOtherButtonGradient: {
-    paddingVertical: scaleHeight(14),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tryOtherButtonText: {
-    fontSize: scaleFont(15),
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  dayIntensityBadge: {
-    paddingHorizontal: scaleWidth(10),
-    paddingVertical: scaleHeight(4),
-    borderRadius: getAdaptiveBorderRadius(8),
-    borderWidth: 1,
-  },
-  dayIntensityHigh: {
-    backgroundColor: 'rgba(249, 115, 22, 0.15)',
-    borderColor: 'rgba(249, 115, 22, 0.3)',
-  },
-  dayIntensityMedium: {
-    backgroundColor: 'rgba(37, 99, 235, 0.15)',
-    borderColor: 'rgba(37, 99, 235, 0.3)',
-  },
-  dayIntensityLow: {
-    backgroundColor: 'rgba(156, 163, 175, 0.15)',
-    borderColor: 'rgba(156, 163, 175, 0.3)',
-  },
-  dayIntensityText: {
-    fontSize: getAdaptiveFontSize(11),
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  dayDurationContainer: {
+  friendActivityBubble: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: getAdaptiveGap(6),
+    backgroundColor: 'rgba(65,77,84,0.04)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    gap: 6,
   },
-  chevronContainer: {
-    width: getAdaptiveIconSize(36),
-    height: getAdaptiveIconSize(36),
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: scaleWidth(8),
+  friendActivityDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.primary,
   },
-  chevronCircle: {
-    width: getAdaptiveIconSize(32),
-    height: getAdaptiveIconSize(32),
-    borderRadius: getAdaptiveIconSize(16),
-    backgroundColor: 'rgba(249, 115, 22, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  friendActivityDotDark: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#414D54',
   },
-  chevron: {
-    fontSize: getAdaptiveFontSize(22),
-    color: '#F97316',
-    fontWeight: '800',
+  friendActivityText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.text,
   },
-  statsCard: {
+  skeletonContainer: {
+    gap: 16,
+  },
+  friendCardSkeleton: {
     backgroundColor: '#FFFFFF',
-    borderRadius: scaleSize(24),
-    padding: scaleSize(18),
-    marginHorizontal: 0,
-    marginBottom: scaleHeight(16),
+    borderRadius: 20,
+    padding: 16,
+    gap: 12,
     borderWidth: 1,
-    borderColor: 'rgba(65,77,84,0.08)',
+    borderColor: 'rgba(249,250,251,0.18)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: scaleHeight(8) },
+    shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.06,
-    shadowRadius: scaleSize(16),
-    elevation: 3,
+    shadowRadius: 16,
   },
-  statsHeader: {
+  skeletonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  skeletonStats: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: scaleHeight(20),
   },
-  statsHeaderLeft: {
+  skeletonActivity: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: scaleSize(10),
-  },
-  statsContentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: scaleWidth(16),
-    width: '100%',
-  },
-  statsProgress: {
-    flex: 0.9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statsInfo: {
-    flex: 1,
-    gap: scaleHeight(12),
-  },
-  statsIconContainer: {
-    width: getAdaptiveIconSize(36),
-    height: getAdaptiveIconSize(36),
-    borderRadius: getAdaptiveIconSize(18),
-    backgroundColor: 'rgba(0, 0, 0, 0.04)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  statsCardTitle: {
-    fontSize: scaleFont(20),
-    fontWeight: '800',
-    color: COLORS.text,
-    letterSpacing: -0.3,
-  },
-  chartContainer: {
-    marginBottom: scaleHeight(24),
-    alignItems: 'center',
-  },
-  chart: {
-    marginVertical: scaleHeight(8),
-  },
-  circleWrapper: {
-    width: '100%',
-    alignItems: 'center',
-    marginBottom: scaleHeight(16),
-  },
-  circleCenter: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    height: '100%',
-  },
-  circleValue: {
-    fontSize: scaleFont(28),
-    fontWeight: '800',
-  },
-  circleLabel: {
+    gap: 8,
     marginTop: 4,
-    fontSize: scaleFont(12.5),
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  emptyTitle: {
+    fontSize: 18,
     fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 8,
+  },
+  emptySubtitle: {
+    fontSize: 14,
     color: COLORS.textLight,
     textAlign: 'center',
   },
-  statsGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: getAdaptiveGap(12),
-    flexWrap: 'wrap',
-    width: '100%',
-  },
-  infoBlock: {
-    backgroundColor: 'rgba(15, 23, 42, 0.02)',
-    borderRadius: scaleSize(16),
-    padding: scaleSize(14),
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.06)',
-    gap: scaleHeight(6),
-  },
-  infoBlockSecondary: {
-    paddingVertical: scaleHeight(12),
-  },
-  infoLabel: {
-    fontSize: scaleFont(12.5),
-    fontWeight: '700',
-    color: COLORS.textLight,
-    letterSpacing: 0.2,
-  },
-  infoValue: {
-    fontSize: scaleFont(28),
-    fontWeight: '800',
-    color: COLORS.text,
-    letterSpacing: -0.3,
-  },
-  infoSubtext: {
-    fontSize: scaleFont(11),
-    color: '#6B7280',
-    fontWeight: '600',
-  },
-  focusChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: scaleWidth(8),
-    marginTop: scaleHeight(4),
-  },
-  focusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: scaleWidth(10),
-    paddingVertical: scaleHeight(6),
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  focusDot: {
-    width: scaleSize(8),
-    height: scaleSize(8),
-    borderRadius: scaleSize(4),
-    marginRight: scaleWidth(8),
-  },
-  focusChipText: {
-    fontSize: scaleFont(12.5),
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  statCard: {
-    flex: 1,
-    minWidth: '49%',
-    flexBasis: '49%',
-    backgroundColor: '#F8F9FA',
-    borderRadius: scaleSize(16),
-    padding: scaleSize(16),
-    alignItems: 'flex-start',
-    borderWidth: 1,
-    borderColor: 'rgba(65,77,84,0.05)',
-  },
-  statCardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: scaleWidth(12),
-  },
-  statCardMerged: {
-    width: '100%',
-  },
-  statTextColumn: {
-    flex: 1,
-    minWidth: 0,
-    gap: scaleHeight(4),
-  },
-  statRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: scaleWidth(8),
-  },
-  statIconContainer: {
-    width: getAdaptiveIconSize(40),
-    height: getAdaptiveIconSize(40),
-    borderRadius: getAdaptiveIconSize(20),
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: scaleHeight(12),
-  },
-  statIconContainerLarge: {
-    marginBottom: 0,
-  },
-  statValue: {
-    fontSize: scaleFont(24),
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: scaleHeight(4),
-    textAlign: 'left',
-    flexWrap: 'wrap',
-    width: '100%',
-    flexShrink: 1,
-  },
-  statLabel: {
-    fontSize: scaleFont(12.5),
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: scaleHeight(2),
-    textAlign: 'left',
-    width: '100%',
-    flexShrink: 1,
-  },
-  statLabelTight: {
-    marginBottom: 0,
-  },
-  statSubtext: {
-    fontSize: scaleFont(10),
-    color: COLORS.textLight,
-    textAlign: 'left',
-    lineHeight: scaleFont(12),
-    width: '100%',
-    flexShrink: 1,
+  errorText: {
+    fontSize: 14,
+    color: '#EF4444',
+    textAlign: 'center',
+    marginBottom: 16,
   },
   bottomSpacer: {
-    height: scaleHeight(100),
+    height: 100,
   },
-  skeletonCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: getAdaptiveBorderRadius(20),
-    padding: getAdaptivePadding(),
+  copyNotification: {
+    position: 'absolute',
+    top: 60,
+    alignSelf: 'center',
+    backgroundColor: '#10B981',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 12,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: scaleHeight(2) },
-    shadowOpacity: 0.05,
-    shadowRadius: scaleSize(8),
-    elevation: 2,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  copyNotificationText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });
 
 export default WorkoutsMainScreen;
 
+/* 
+ * ============================================
+ * ЗАКОММЕНТИРОВАНО: СТАРЫЙ КОД ТРЕНИРОВОК
+ * ============================================
+ * Раздел тренировок временно закомментирован.
+ * Теперь здесь отображается раздел друзей.
+ * ============================================
+ */

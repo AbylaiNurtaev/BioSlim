@@ -71,7 +71,7 @@ const HealthCard: React.FC<HealthCardProps> = ({
           <Text style={styles.healthTitle}>{healthPlatformName}</Text>
           <Text style={styles.healthSubtitle}>{getHealthSubtitleText()}</Text>
         </View>
-        {isHealthPlatformSupported && (
+        {isHealthPlatformSupported && Platform.OS !== 'android' && (
           <TouchableOpacity
             style={styles.healthRefreshButton}
             onPress={onRefresh}
@@ -142,6 +142,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 20,
+    ...Platform.select({
+      android: {
+        paddingRight: 4,
+      },
+    }),
   },
   healthTitle: {
     fontSize: 20,
@@ -154,12 +159,14 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.7)',
   },
   healthRefreshButton: {
-    width: 36,
+    minWidth: 36,
     height: 36,
     borderRadius: 18,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: Platform.OS === 'android' ? 8 : 0,
+    flexShrink: 0,
   },
   healthRefreshText: {
     color: '#FFFFFF',

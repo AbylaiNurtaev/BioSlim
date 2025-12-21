@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
@@ -9,12 +9,36 @@ import { isVerySmallScreen, scaleHeight } from '../utils/responsive';
 
 const TargetWeightScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [targetWeight, setTargetWeight] = useState(userData.targetWeight);
+  const [targetWeightLbs, setTargetWeightLbs] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const [error, setError] = useState('');
   const insets = useSafeAreaInsets();
   const isVerySmall = isVerySmallScreen();
+
+  const useImperial = language === 'en';
+
+  // Конвертация фунтов в кг
+  const convertLbsToKg = (lbs) => {
+    const lbsNum = parseFloat(lbs) || 0;
+    return (lbsNum * 0.453592).toFixed(1);
+  };
+
+  // Конвертация кг в фунты
+  const convertKgToLbs = (kg) => {
+    const kgNum = parseFloat(kg) || 0;
+    return Math.round(kgNum / 0.453592).toString();
+  };
+
+  // Инициализация и конвертация значений при изменении языка
+  useEffect(() => {
+    if (useImperial && userData.targetWeight) {
+      setTargetWeightLbs(convertKgToLbs(userData.targetWeight));
+    } else if (!useImperial && userData.targetWeight) {
+      setTargetWeight(userData.targetWeight);
+    }
+  }, [language, useImperial, userData.targetWeight]);
 
   const getTitle = () => {
     if (userData.goal === 'lose' || userData.goal === 'похудение') return t('targetWeight.titleLose');
@@ -23,87 +47,109 @@ const TargetWeightScreen = ({ navigation }) => {
   };
 
   // Проверка валидности целевого веса (используем useCallback чтобы избежать ре-рендеров)
-  const validateTargetWeight = useCallback((value) => {
+  const validateTargetWeight = useCallback((value, isImperial = false) => {
     if (!value || value.trim() === '') {
       return { valid: false, error: '' };
     }
 
     const currentWeight = parseFloat(userData.weight);
-    const target = parseFloat(value);
+    let target = parseFloat(value);
+
+    // Если вес в фунтах, конвертируем для сравнения
+    if (isImperial) {
+      target = parseFloat(convertLbsToKg(value));
+    }
 
     if (isNaN(currentWeight) || currentWeight <= 0) {
       return { valid: false, error: '' }; // Не можем проверить без текущего веса
     }
 
     if (isNaN(target) || target <= 0) {
-      return { valid: false, error: 'Введите корректное значение' };
+      return { valid: false, error: String(t('targetWeight.errorInvalid') || 'Введите корректное значение') };
     }
 
     const goal = userData.goal;
     const isLose = goal === 'lose' || goal === 'похудение';
     const isGain = goal === 'gain' || goal === 'набор массы';
 
+    const currentDisplay = isImperial ? convertKgToLbs(currentWeight) : currentWeight;
+    const unit = isImperial ? 'lbs' : String(t('heightWeight.kgUnit') || 'кг');
+
     if (isLose) {
       if (target >= currentWeight) {
-        return { valid: false, error: `Целевой вес должен быть меньше текущего (${currentWeight} кг)` };
+        return { valid: false, error: String(t('targetWeight.errorLowerThanCurrent') || `Целевой вес должен быть меньше текущего (${currentDisplay} ${unit})`) };
       }
     } else if (isGain) {
       if (target <= currentWeight) {
-        return { valid: false, error: `Целевой вес должен быть больше текущего (${currentWeight} кг)` };
+        return { valid: false, error: String(t('targetWeight.errorHigherThanCurrent') || `Целевой вес должен быть больше текущего (${currentDisplay} ${unit})`) };
       }
     }
 
     return { valid: true, error: '' };
-  }, [userData.weight, userData.goal]);
+  }, [userData.weight, userData.goal, t, useImperial]);
 
   const handleWeightChange = useCallback((value) => {
     // Удаляем все символы кроме цифр и точки
     const cleaned = value.replace(/[^0-9.]/g, '');
-    setTargetWeight(cleaned);
+    
+    if (useImperial) {
+      setTargetWeightLbs(cleaned);
+    } else {
+      setTargetWeight(cleaned);
+    }
     
     // Валидируем при вводе
     if (cleaned) {
-      const validation = validateTargetWeight(cleaned);
+      const validation = validateTargetWeight(cleaned, useImperial);
       setError(validation.error);
     } else {
       setError('');
     }
-  }, [validateTargetWeight]);
+  }, [validateTargetWeight, useImperial]);
 
   const handleNext = useCallback(() => {
-    if (!targetWeight || targetWeight.trim() === '') {
-      setError('Введите целевой вес');
+    const currentValue = useImperial ? targetWeightLbs : targetWeight;
+    
+    if (!currentValue || currentValue.trim() === '') {
+      setError(String(t('targetWeight.errorEmpty') || 'Введите целевой вес'));
       return;
     }
 
-    const validation = validateTargetWeight(targetWeight);
+    const validation = validateTargetWeight(currentValue, useImperial);
     setError(validation.error);
     
     if (!validation.valid) {
       return; // Не переходим дальше, если валидация не прошла
     }
 
-    updateUserData('targetWeight', targetWeight);
-    navigation.navigate('Speed');
-  }, [targetWeight, validateTargetWeight, updateUserData, navigation]);
+    // Сохраняем в кг для API
+    let weightForAPI = currentValue;
+    if (useImperial) {
+      weightForAPI = convertLbsToKg(targetWeightLbs);
+    }
 
-  const showButton = isFocused || targetWeight;
+    updateUserData('targetWeight', weightForAPI);
+    navigation.navigate('ActivityLevel');
+  }, [targetWeight, targetWeightLbs, validateTargetWeight, updateUserData, navigation, useImperial, t]);
+
+  const currentValue = useImperial ? targetWeightLbs : targetWeight;
+  const showButton = isFocused || currentValue;
   
   // Используем useMemo для вычисления isValid, чтобы избежать ре-рендеров
   const isValid = useMemo(() => {
-    if (!targetWeight || targetWeight.trim() === '') {
+    if (!currentValue || currentValue.trim() === '') {
       return false;
     }
-    const validation = validateTargetWeight(targetWeight);
+    const validation = validateTargetWeight(currentValue, useImperial);
     return validation.valid;
-  }, [targetWeight, validateTargetWeight]);
+  }, [currentValue, validateTargetWeight, useImperial]);
 
   return (
     <SafeAreaView style={styles.container}>
       <NavBar
         onBack={() => navigation.goBack()}
         currentStep={7}
-        totalSteps={10}
+        totalSteps={9}
       />
       
       <KeyboardAvoidingView 
@@ -127,19 +173,21 @@ const TargetWeightScreen = ({ navigation }) => {
                 style={[styles.input, error && styles.inputError]}
                 placeholder={t('targetWeight.placeholder')}
                 placeholderTextColor={COLORS.textLight}
-                value={targetWeight}
+                value={useImperial ? targetWeightLbs : targetWeight}
                 onChangeText={handleWeightChange}
                 keyboardType="numeric"
                 onFocus={() => setIsFocused(true)}
                 onBlur={() => {
                   setIsFocused(false);
-                  if (targetWeight) {
-                    const validation = validateTargetWeight(targetWeight);
+                  if (currentValue) {
+                    const validation = validateTargetWeight(currentValue, useImperial);
                     setError(validation.error);
                   }
                 }}
               />
-              <Text style={styles.unit}>кг</Text>
+              <Text style={styles.unit}>
+                {useImperial ? 'lbs' : String(t('heightWeight.kgUnit') || 'кг')}
+              </Text>
             </View>
             {error ? (
               <Text style={styles.errorText}>{error}</Text>

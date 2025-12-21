@@ -15,6 +15,13 @@ interface WorkoutSurvey1ScreenProps {
 const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) => {
   const [healthPermission, setHealthPermission] = useState<boolean | null>(null);
   const { t } = useLanguage();
+  
+  // Определяем название платформы здоровья в зависимости от ОС
+  const healthPlatformName = Platform.OS === 'ios' 
+    ? t('notes.health.title') 
+    : Platform.OS === 'android' 
+    ? t('notes.health.titleAndroid') 
+    : 'Health';
 
   const navigateToNext = (permission: boolean) => {
     setHealthPermission(permission);
@@ -75,11 +82,15 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
           // Если react-native-health не установлен, открываем настройки Health
           console.log('HealthKit library not available, opening settings...');
           Alert.alert(
-            t('workoutSurvey.health.alertTitle', 'Доступ к Apple Health'),
-            t(
-              'workoutSurvey.health.alertText',
-              'Для подключения Apple Health необходимо разрешить доступ в настройках приложения. Открыть настройки?'
-            ),
+            Platform.OS === 'ios' 
+              ? t('workoutSurvey.health.alertTitle', 'Доступ к Apple Health')
+              : `Доступ к ${healthPlatformName}`,
+            Platform.OS === 'ios'
+              ? t(
+                  'workoutSurvey.health.alertText',
+                  'Для подключения Apple Health необходимо разрешить доступ в настройках приложения. Открыть настройки?'
+                )
+              : `Для подключения ${healthPlatformName} необходимо разрешить доступ в настройках приложения. Открыть настройки?`,
             [
               {
                 text: t('workoutSurvey.health.alertCancel', 'Отмена'),
@@ -96,21 +107,98 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
             ]
           );
         }
+      } else if (Platform.OS === 'android') {
+        // Для Android открываем соответствующее приложение здоровья
+        const brand = (Platform.constants as any)?.Brand?.toLowerCase() || '';
+        const manufacturer = (Platform.constants as any)?.Manufacturer?.toLowerCase() || '';
+        const deviceInfo = `${brand} ${manufacturer}`.toLowerCase();
+        
+        const healthApps = [
+          { 
+            check: () => deviceInfo.includes('samsung') || deviceInfo.includes('galaxy'),
+            package: 'com.samsung.shealth',
+            name: 'Samsung Health'
+          },
+          { 
+            check: () => deviceInfo.includes('xiaomi') || deviceInfo.includes('redmi') || deviceInfo.includes('mi '),
+            package: 'com.mi.health',
+            name: 'Mi Health'
+          },
+          { 
+            check: () => deviceInfo.includes('huawei') || deviceInfo.includes('honor'),
+            package: 'com.huawei.health',
+            name: 'Huawei Health'
+          },
+          { 
+            check: () => deviceInfo.includes('oneplus'),
+            package: 'com.oneplus.healthchecker',
+            name: 'OnePlus Health'
+          },
+          { 
+            check: () => true,
+            package: 'com.google.android.apps.fitness',
+            name: 'Google Fit'
+          },
+        ];
+
+        let opened = false;
+        for (const app of healthApps) {
+          if (app.check()) {
+            try {
+              const intentUrl = `intent://#Intent;package=${app.package};scheme=https;end`;
+              const canOpen = await Linking.canOpenURL(intentUrl);
+              if (canOpen) {
+                await Linking.openURL(intentUrl);
+                opened = true;
+                break;
+              } else {
+                try {
+                  await Linking.openURL(`android-app://${app.package}`);
+                  opened = true;
+                  break;
+                } catch (androidAppError) {
+                  console.log(`Не удалось открыть ${app.name}`);
+                }
+              }
+            } catch (error) {
+              console.log(`Ошибка при открытии ${app.name}:`, error);
+            }
+          }
+        }
+
+        if (!opened) {
+          try {
+            await Linking.openURL('healthconnect://settings');
+          } catch (healthConnectError) {
+            try {
+              await Linking.openURL('intent://#Intent;package=com.google.android.apps.fitness;scheme=https;end');
+            } catch (googleFitError) {
+              Alert.alert(
+                'Приложение здоровья',
+                'Не удалось открыть приложение здоровья. Установите Google Fit или приложение здоровья вашего производителя.'
+              );
+            }
+          }
+        }
+        
+        navigateToNext(true);
       } else {
-        // Для Android или других платформ просто сохраняем выбор
+        // Для других платформ просто сохраняем выбор
         navigateToNext(true);
       }
     } catch (error) {
       console.error('Error requesting health permissions:', error);
       // В случае ошибки показываем сообщение и продолжаем
-      Alert.alert(
-        t('workoutSurvey.health.errorTitle', 'Ошибка'),
-        t(
-          'workoutSurvey.health.errorText',
-          'Не удалось запросить доступ к Apple Health. Вы можете подключить его позже в настройках.'
-        ),
-        [{ text: 'OK', onPress: () => navigateToNext(false) }]
-      );
+          Alert.alert(
+            t('workoutSurvey.health.errorTitle', 'Ошибка'),
+            Platform.OS === 'ios'
+              ? t(
+                  'workoutSurvey.health.errorText',
+                  'Не удалось запросить доступ к Apple Health. Вы можете подключить его позже в настройках.'
+                )
+              : `Не удалось подключиться к ${healthPlatformName}. Вы можете подключить его позже в настройках.`,
+            [{ text: 'OK', onPress: () => navigateToNext(false) }]
+          );
     }
   };
 
@@ -137,24 +225,36 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
           >
             <Text style={styles.backButtonText}>‹</Text>
           </TouchableOpacity>
-          <Image 
-            source={require('../../assets/icons/apple_health.png')}
-            style={styles.icon}
-            resizeMode="contain"
-          />
-          <Text style={styles.title}>{t('workoutSurvey.health.title', 'Подключение к\nApple Health')}</Text>
+          {Platform.OS === 'ios' ? (
+            <Image 
+              source={require('../../assets/icons/apple_health.png')}
+              style={styles.icon}
+              resizeMode="contain"
+            />
+          ) : (
+            <View style={styles.iconPlaceholder}>
+              <Text style={styles.iconPlaceholderText}>🏃</Text>
+            </View>
+          )}
+          <Text style={styles.title}>
+            {Platform.OS === 'ios' 
+              ? t('workoutSurvey.health.title', 'Подключение к\nApple Health')
+              : `Подключение к\n${healthPlatformName}`}
+          </Text>
           <Text style={styles.subtitle}>
             {t('workoutSurvey.health.subtitle', 'Синхронизация данных о тренировках и активности')}
           </Text>
         </View>
 
-        <View style={styles.imageContainer}>
-          <Image 
-            source={require('../../assets/icons/aaple_health_cover.png')}
-            style={styles.coverImage}
-            resizeMode="contain"
-          />
-        </View>
+        {Platform.OS === 'ios' && (
+          <View style={styles.imageContainer}>
+            <Image 
+              source={require('../../assets/icons/aaple_health_cover.png')}
+              style={styles.coverImage}
+              resizeMode="contain"
+            />
+          </View>
+        )}
 
         <View style={styles.optionsContainer}>
           <TouchableOpacity
@@ -217,6 +317,19 @@ const styles = StyleSheet.create({
     height: 80,
     marginTop: 60,
     marginBottom: 20,
+  },
+  iconPlaceholder: {
+    width: 80,
+    height: 80,
+    marginTop: 60,
+    marginBottom: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 40,
+  },
+  iconPlaceholderText: {
+    fontSize: 48,
   },
   title: {
     fontSize: 36,

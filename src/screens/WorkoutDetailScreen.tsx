@@ -11,6 +11,7 @@ import {
   PanResponder,
   Dimensions,
   Modal,
+  Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
@@ -875,10 +876,26 @@ const styles = StyleSheet.create({
     marginBottom: scaleHeight(20),
     borderLeftWidth: scaleWidth(4),
     borderLeftColor: '#F97316',
+    ...Platform.select({
+      android: {
+        alignItems: 'flex-start',
+      },
+    }),
   },
   equipmentTipIcon: {
     fontSize: getAdaptiveFontSize(24),
-    marginRight: scaleWidth(12),
+    ...Platform.select({
+      ios: {
+        marginRight: scaleWidth(12),
+      },
+      android: {
+        marginRight: scaleWidth(6),
+        fontSize: getAdaptiveFontSize(20),
+      },
+      web: {
+        marginRight: scaleWidth(12),
+      },
+    }),
   },
   equipmentTipContent: {
     flex: 1,
@@ -888,11 +905,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1F2937',
     marginBottom: scaleHeight(6),
+    ...Platform.select({
+      android: {
+        marginBottom: scaleHeight(4),
+      },
+    }),
   },
   equipmentTipText: {
-    fontSize: getAdaptiveFontSize(6),
+    fontSize: getAdaptiveFontSize(13),
     color: '#4B5563',
     lineHeight: getAdaptiveFontSize(18),
+    ...Platform.select({
+      android: {
+        fontSize: getAdaptiveFontSize(13),
+        lineHeight: getAdaptiveFontSize(19),
+      },
+    }),
   },
   completeContainer: {
     marginTop: scaleHeight(24),

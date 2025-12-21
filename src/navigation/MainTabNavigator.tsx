@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Image, StyleSheet, View, TouchableOpacity, Dimensions, Text, Animated } from 'react-native';
 import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { ScanLine } from 'lucide-react-native';
+import { ScanLine, UserPlus } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
 import Svg, { Path } from 'react-native-svg';
 import { useLanguage } from '../context/LanguageContext';
@@ -298,16 +298,12 @@ const MainTabNavigator = () => {
         name="Workouts"
         component={WorkoutsMainScreen}
         options={{
-          tabBarLabel: t('tabs.workouts'),
-          tabBarIcon: ({ focused }) => (
-            <Image
-              source={
-                focused
-                  ? require('../../assets/navbar/dumbbell-bold.png')
-                  : require('../../assets/navbar/dumbbell.png')
-              }
-              style={styles.tabIcon}
-              resizeMode="contain"
+          tabBarLabel: t('tabs.friends'),
+          tabBarIcon: ({ focused, color, size }) => (
+            <UserPlus 
+              size={size || 22} 
+              color={color || (focused ? COLORS.primary : '#9CA3AF')} 
+              strokeWidth={focused ? 2.5 : 2}
             />
           ),
         }}

@@ -11,6 +11,7 @@ import {
   TextInput,
   Animated,
   Modal,
+  Platform,
 } from 'react-native';
 import { Plus, Check } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -930,11 +931,6 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: 'hidden',
     marginBottom: 16,
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 8,
   },
   primaryButtonDisabled: {
     shadowOpacity: 0.1,

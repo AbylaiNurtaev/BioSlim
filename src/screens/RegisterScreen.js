@@ -1,11 +1,14 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import SocialButton from '../components/SocialButton';
 import GoogleSignInButton from '../components/GoogleSignInButton';
+import AppleSignInButton from '../components/AppleSignInButton';
 import { COLORS } from '../constants/colors';
+import { useLanguage } from '../context/LanguageContext';
 
 const RegisterScreen = ({ navigation }) => {
+  const { t } = useLanguage();
   const handlePasswordSignIn = () => {
     navigation.navigate('Login');
   };
@@ -34,11 +37,24 @@ const RegisterScreen = ({ navigation }) => {
 
           <GoogleSignInButton
             title="Войти через Google"
+            mode="login"
             onSuccess={() => {
-              // App.js автоматически переключится на AuthenticatedStack когда isSignedIn = true
+              // App.js автоматически переключит на AuthenticatedStack когда isNewUserInOnboarding = false
               // Не нужно навигировать вручную
             }}
+            onError={() => {}}
           />
+
+          {Platform.OS === 'ios' && (
+            <AppleSignInButton
+              title={String(t('login.appleSignIn'))}
+              onSuccess={() => {
+                // App.js автоматически переключит на AuthenticatedStack когда isNewUserInOnboarding = false
+                // Не нужно навигировать вручную
+              }}
+              onError={() => {}}
+            />
+          )}
 
           <View style={styles.dividerContainer}>
             <View style={styles.divider} />

@@ -441,11 +441,52 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
       if (result.success) {
         setIsSaved(true);
-        // Сразу переходим на экран Nutrition без Alert
-        navigation.navigate('Main', {
-          screen: 'Nutrition',
-          params: { targetDate: normalizedDate },
-        });
+        
+        // Проверяем, является ли дата прошлой (не сегодняшней)
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const entryDate = new Date(normalizedDate + 'T00:00:00');
+        entryDate.setHours(0, 0, 0, 0);
+        const isPastDate = entryDate < today;
+        
+        // Если еда добавлена за прошлую дату, показываем попап
+        if (isPastDate) {
+          const formattedDate = entryDate.toLocaleDateString(
+            language === 'en' ? 'en-US' : language === 'kz' ? 'kk-KZ' : 'ru-RU',
+            {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            }
+          );
+          
+          const successMessage = String(t('foodAnalysis.addedToPastDate') || 'Еда успешно добавлена в дневник за {date}').replace('{date}', formattedDate);
+          
+          Alert.alert(
+            String(t('foodAnalysis.success') || 'Успешно!'),
+            successMessage,
+            [
+              {
+                text: 'OK',
+                onPress: () => {
+                  // Всегда переходим на сегодняшнюю дату
+                  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                  navigation.navigate('Main', {
+                    screen: 'Nutrition',
+                    params: { targetDate: todayKey },
+                  });
+                },
+              },
+            ]
+          );
+        } else {
+          // Если сегодняшняя дата, просто переходим без попапа
+          const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+          navigation.navigate('Main', {
+            screen: 'Nutrition',
+            params: { targetDate: todayKey },
+          });
+        }
       } else {
         Alert.alert(t('foodAnalysis.error') as string, result.error || (t('foodAnalysis.errorDesc') as string));
       }
@@ -504,7 +545,16 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.editButton}
-            onPress={() => setIsEditing(true)}
+            onPress={() => {
+              // Обновляем значения редактирования из текущего foodAnalysis
+              setEditedName(decodeIfEncoded(foodAnalysis.identifiedFood));
+              setEditedPortion(foodAnalysis.portionSize || '');
+              setEditedCalories(foodAnalysis.nutritionFactsPerPortion?.calories || '');
+              setEditedProtein(foodAnalysis.nutritionFactsPerPortion?.protein || '');
+              setEditedFat(foodAnalysis.nutritionFactsPerPortion?.fat || '');
+              setEditedCarbs(foodAnalysis.nutritionFactsPerPortion?.carbs || '');
+              setIsEditing(true);
+            }}
           >
             <Edit2 size={16} color="#F97316" strokeWidth={2} />
             <Text style={styles.editButtonText}>{t('foodAnalysis.edit') as string}</Text>

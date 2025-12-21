@@ -3,8 +3,8 @@
 import { API_URL as ENV_API_URL, WHATSAPP_PROFILE_ID as ENV_WHATSAPP_PROFILE_ID, WHATSAPP_API_KEY as ENV_WHATSAPP_API_KEY } from '@env';
 
 // Используем URL из .env файла, если он указан, иначе fallback значения
-// export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
-export const API_URL = 'https://bioback-production.up.railway.app'
+export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
+// export const API_URL = 'https://bioback-production.up.railway.app'
 // export const API_URL = 'http://localhost:3000'
 // export const API_URL = ENV_API_URL || (__DEV__ ? 'https://honied-beulah-journalistically.ngrok-free.dev' : 'https://honied-beulah-journalistically.ngrok-free.dev');
 
@@ -15,14 +15,18 @@ export const API_ENDPOINTS = {
   PROFILE: '/auth/profile',
   UPDATE_PROFILE: '/auth/profile',
   GOOGLE_MOBILE: '/auth/google/mobile',
+  APPLE_MOBILE: '/auth/apple/mobile',
   GOOGLE_CHECK_EMAIL: '/auth/google/check-email',
   COMPLETE_ONBOARDING: '/auth/complete-onboarding',
+  RESOLVE_ACCOUNT_CONFLICT: '/auth/resolve-account-conflict',
+  CALCULATE_NUTRITION: '/auth/calculate-nutrition',
   FOOD_ANALYZE: '/food/analyze',
   FOOD_ANALYZE_TEXT: '/food/analyze-text',
   WELLNESS_LOG: '/wellness/log',
   WELLNESS_LOG_BY_DATE: (date: string) => `/wellness/log/${date}`,
   WELLNESS_RECENT: '/wellness/recent',
   WELLNESS_RANGE: '/wellness/range',
+  WELLNESS_MONTH_SUMMARY: '/wellness/month-summary',
   WELLNESS_STATS: '/wellness/stats',
   NUTRITION_LOG: '/nutrition/log',
   NUTRITION_BY_DATE: (date: string) => `/nutrition/date/${date}`,
@@ -42,7 +46,6 @@ export const API_ENDPOINTS = {
   WORKOUT_WEEK_BY_MONTH: (month: string) => `/workout/week/${month}`,
   WORKOUT_PROGRESS: '/workout/progress',
   WORKOUT_COMPLETION_RANGE: '/workout/completion-range',
-  WORKOUT_COMPLETION_RANGE: '/workout/completion-range',
   FRIENDS: '/friends',
   FRIENDS_REFERRAL_LINK: '/friends/referral-link',
   FRIENDS_ACCEPT: '/friends/accept',
@@ -59,6 +62,6 @@ export const API_ENDPOINTS = {
 };
 
 // WhatsApp API credentials
-export const WHATSAPP_PROFILE_ID = ENV_WHATSAPP_PROFILE_ID || '5DA7C06706D2-429B-9A5D-320232E5CA1D';
-export const WHATSAPP_API_KEY = ENV_WHATSAPP_API_KEY || 'secure_random_api_key_change_me_in_production_2024';
+export const WHATSAPP_PROFILE_ID = '2930de7e-c104';
+export const WHATSAPP_API_KEY = '47738923a6af43df6cd11ebf9c5fed18617db9be';
 

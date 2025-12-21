@@ -6,4 +6,5 @@ export { default as SleepStressModal } from './SleepStressModal';
 export { default as HealthCard } from './HealthCard';
 export { default as TipsCard } from './TipsCard';
 export { default as CaloriesChart } from './CaloriesChart';
+export { default as WellnessCharts } from './WellnessCharts';
 

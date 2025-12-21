@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
 import DietCard from '../components/DietCard';
@@ -8,10 +8,9 @@ import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 
 const DietScreen = ({ navigation }) => {
-  const { userData, updateUserData, googleAuthData, registerWithGoogle, setIsNewUserInOnboarding } = useOnboarding();
+  const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selected, setSelected] = useState(userData.diet);
-  const [isRegistering, setIsRegistering] = useState(false);
 
   const getDietTags = (dietKey) => {
     const tags = t(`diet.${dietKey}Tags`);
@@ -92,31 +91,7 @@ const DietScreen = ({ navigation }) => {
     
     updateUserData('dietType', dietType);
     
-    // Если пользователь уже вошел через Google, автоматически регистрируем после выбора диеты
-    if (googleAuthData) {
-      setIsRegistering(true);
-      try {
-        console.log('📝 Auto-registering with Google after completing onboarding...');
-        const result = await registerWithGoogle();
-        
-        if (result.success) {
-          // Сбрасываем флаг, чтобы App.js автоматически переключился на AuthenticatedStack
-          setIsNewUserInOnboarding(false);
-          // App.js автоматически переключится на AuthenticatedStack когда isNewUserInOnboarding = false
-          // и isSignedIn = true, поэтому не нужно навигировать вручную
-        } else {
-          Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Google');
-          setIsRegistering(false);
-        }
-      } catch (error) {
-        console.error('Registration error:', error);
-        Alert.alert('Ошибка', error.message || 'Не удалось зарегистрироваться');
-        setIsRegistering(false);
-      }
-      return;
-    }
-    
-    // Если нет данных Google, переходим на выбор режима калорий
+    // Переходим на расчет калорий
     setTimeout(() => {
       navigation.navigate('CaloriesMode');
     }, 400);
@@ -126,8 +101,8 @@ const DietScreen = ({ navigation }) => {
     <SafeAreaView style={styles.container}>
       <NavBar
         onBack={() => navigation.goBack()}
-        currentStep={9}
-        totalSteps={10}
+        currentStep={8}
+        totalSteps={9}
       />
       
       <ScrollView 
@@ -142,27 +117,20 @@ const DietScreen = ({ navigation }) => {
           </Text>
         </View>
 
-        {isRegistering ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
-            <Text style={styles.loadingText}>Регистрация...</Text>
-          </View>
-        ) : (
-          <View style={styles.dietsContainer}>
-            {diets.map((diet) => (
-              <DietCard
-                key={diet.value}
-                title={diet.title}
-                description={diet.description}
-                emoji={diet.emoji}
-                tags={diet.tags}
-                color={diet.color}
-                selected={selected === diet.value}
-                onPress={() => handleSelect(diet.value)}
-              />
-            ))}
-          </View>
-        )}
+        <View style={styles.dietsContainer}>
+          {diets.map((diet) => (
+            <DietCard
+              key={diet.value}
+              title={diet.title}
+              description={diet.description}
+              emoji={diet.emoji}
+              tags={diet.tags}
+              color={diet.color}
+              selected={selected === diet.value}
+              onPress={() => handleSelect(diet.value)}
+            />
+          ))}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -218,18 +186,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#166534',
     lineHeight: 20,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: COLORS.textLight,
-    fontWeight: '500',
   },
 });
 

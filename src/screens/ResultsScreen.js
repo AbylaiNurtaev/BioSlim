@@ -7,7 +7,7 @@ import { COLORS } from '../constants/colors';
 import { apiService } from '../services/api';
 
 const ResultsScreen = ({ navigation }) => {
-  const { userData, authToken, googleAuthData, registerWithGoogle } = useOnboarding();
+  const { userData, authToken, googleAuthData, registerWithGoogle, registerWithApple } = useOnboarding();
   const { t } = useLanguage();
   const [isLoading, setIsLoading] = useState(false);
 
@@ -38,24 +38,46 @@ const ResultsScreen = ({ navigation }) => {
     setIsLoading(true);
 
     try {
-      // Проверяем, есть ли данные Google для регистрации
+      // Проверяем, есть ли данные Google или Apple для регистрации
       if (googleAuthData) {
-        // Регистрация через Google после опроса
-        console.log('📝 Registering with Google after onboarding...');
-        const result = await registerWithGoogle();
+        // Определяем провайдера (Google или Apple)
+        const provider = googleAuthData.provider || 'google'; // По умолчанию Google для обратной совместимости
         
-        setIsLoading(false);
-        
-        if (result.success) {
-          // Переход на главный экран приложения
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'Main' }],
-          });
+        if (provider === 'apple') {
+          // Регистрация через Apple после опроса
+          console.log('📝 Registering with Apple after onboarding...');
+          const result = await registerWithApple();
+          
+          setIsLoading(false);
+          
+          if (result.success) {
+            // Переход на главный экран приложения
+            navigation.reset({
+              index: 0,
+              routes: [{ name: 'Main' }],
+            });
+          } else {
+            Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Apple');
+          }
+          return;
         } else {
-          Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Google');
+          // Регистрация через Google после опроса
+          console.log('📝 Registering with Google after onboarding...');
+          const result = await registerWithGoogle();
+          
+          setIsLoading(false);
+          
+          if (result.success) {
+            // Переход на главный экран приложения
+            navigation.reset({
+              index: 0,
+              routes: [{ name: 'Main' }],
+            });
+          } else {
+            Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Google');
+          }
+          return;
         }
-        return;
       }
 
       // Проверяем, авторизован ли пользователь
@@ -70,7 +92,6 @@ const ResultsScreen = ({ navigation }) => {
           weight: userData.weight,
           goal: userData.goal,
           targetWeight: userData.targetWeight,
-          speed: userData.speed,
           dietType: userData.dietType,
           weightFluctuation: userData.weightFluctuation,
         };

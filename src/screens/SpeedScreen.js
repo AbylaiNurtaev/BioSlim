@@ -48,8 +48,8 @@ const SpeedScreen = ({ navigation }) => {
     setSelected(value);
     updateUserData('speed', value);
     setTimeout(() => {
-      // Переходим на Diet (следующий экран опроса), а не на SignUp
-      navigation.navigate('Diet');
+      // Плавный переходный экран с анимацией, затем он сам перейдет на Diet
+      navigation.navigate('SpeedGraph');
     }, 400);
   };
 

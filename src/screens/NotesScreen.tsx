@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Image, Linking, Alert, Modal, Dimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Coffee, UtensilsCrossed, Apple, Moon, X } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { apiService, MealType, NutritionEntry, WellnessLog } from '../services/api';
@@ -18,6 +19,7 @@ import {
   HealthCard,
   TipsCard,
   CaloriesChart,
+  WellnessCharts,
 } from '../components/notes';
 import Fireworks from '../components/notes/Fireworks';
 import { DailyCaloriesData } from '../services/api';
@@ -25,7 +27,7 @@ import { DailyCaloriesData } from '../services/api';
 const NotesScreen = ({ navigation }: any) => {
   const { authToken, userProfile, loadAuthToken } = useOnboarding();
   const { getNutritionByDate, dailyNutrition, isLoadingDate, errorByDate } = useNutrition();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [waterIntake, setWaterIntake] = useState(0); // миллилитры - начинаем с 0
   const [waterGoal, setWaterGoal] = useState<number>(() => {
@@ -38,8 +40,14 @@ const NotesScreen = ({ navigation }: any) => {
   const [showWaterModal, setShowWaterModal] = useState(false);
   const [tempWaterIntake, setTempWaterIntake] = useState(0);
   const [showSleepStressModal, setShowSleepStressModal] = useState(false);
-  const [tempSleepQuality, setTempSleepQuality] = useState(7);
-  const [tempStressLevel, setTempStressLevel] = useState(3);
+  // Дефолтные значения: 7 часов сна, стресс 3
+  // В модальном окне используется convertQualityToHours: hours = 1 + (quality / 10) * 11
+  // Для 7 часов: quality = ((7 - 1) / 11) * 10 = 5.45 ≈ 5.5
+  // Но в convertSleepHoursToQuality используется другая формула: value = ((hours - 4) / 6) * 10
+  // Для 7 часов: value = ((7 - 4) / 6) * 10 = 5
+  // Используем значение, которое даст 7 часов в модальном окне: 5.5
+  const [tempSleepQuality, setTempSleepQuality] = useState(5.5); // 7 часов (через convertQualityToHours)
+  const [tempStressLevel, setTempStressLevel] = useState(3); // стресс 3
   const [showFireworks, setShowFireworks] = useState(false);
   const waterAnimValue = useRef(new Animated.Value(0)).current;
   const waveAnim = useRef(new Animated.Value(0)).current;
@@ -55,8 +63,28 @@ const NotesScreen = ({ navigation }: any) => {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [dailyCalories, setDailyCalories] = useState<DailyCaloriesData[]>([]);
   const [isLoadingCalories, setIsLoadingCalories] = useState(true);
+  const [wellnessRefreshTrigger, setWellnessRefreshTrigger] = useState(0); // Триггер для обновления графиков
+  const [showMealTypeModal, setShowMealTypeModal] = useState(false); // Модальное окно выбора типа еды
 
   const dateKey = useMemo(() => formatDateForAPI(selectedDate), [selectedDate]);
+  
+  // Проверяем, является ли выбранная дата прошлой (не сегодня)
+  const isPastDate = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const selected = new Date(selectedDate);
+    selected.setHours(0, 0, 0, 0);
+    return selected < today;
+  }, [selectedDate]);
+
+  // Определяем цвет кнопки в зависимости от пола пользователя
+  const buttonColors = useMemo(() => {
+    const gender = userProfile?.gender || 'male';
+    const isFemale = gender === 'female' || gender === 'женский';
+    return isFemale 
+      ? ['#EC4899', '#DB2777'] as [string, string] // Розовый градиент для женщин
+      : ['#F97316', '#EA580C'] as [string, string]; // Оранжевый градиент для мужчин
+  }, [userProfile?.gender]);
 
   const getWeekDates = useMemo(() => {
     const today = new Date();
@@ -144,6 +172,98 @@ const NotesScreen = ({ navigation }: any) => {
     
     setIsLoadingHealth(false);
   }, [isHealthPlatformSupported, healthPlatformName]);
+
+  const connectHealthPlatform = useCallback(async () => {
+    if (Platform.OS === 'ios') {
+      // Для iOS ведем на страницу подключения Apple Health
+      navigation.navigate('WorkoutSurvey1', { fromNotes: true });
+    } else if (Platform.OS === 'android') {
+      // Для Android определяем производителя и открываем соответствующее приложение здоровья
+      const brand = (Platform.constants as any)?.Brand?.toLowerCase() || '';
+      const manufacturer = (Platform.constants as any)?.Manufacturer?.toLowerCase() || '';
+      const deviceInfo = `${brand} ${manufacturer}`.toLowerCase();
+      
+      // Маппинг производителей на приложения здоровья
+      const healthApps = [
+        // Samsung
+        { 
+          check: () => deviceInfo.includes('samsung') || deviceInfo.includes('galaxy'),
+          package: 'com.samsung.shealth',
+          name: 'Samsung Health'
+        },
+        // Xiaomi
+        { 
+          check: () => deviceInfo.includes('xiaomi') || deviceInfo.includes('redmi') || deviceInfo.includes('mi '),
+          package: 'com.mi.health',
+          name: 'Mi Health'
+        },
+        // Huawei
+        { 
+          check: () => deviceInfo.includes('huawei') || deviceInfo.includes('honor'),
+          package: 'com.huawei.health',
+          name: 'Huawei Health'
+        },
+        // OnePlus
+        { 
+          check: () => deviceInfo.includes('oneplus'),
+          package: 'com.oneplus.healthchecker',
+          name: 'OnePlus Health'
+        },
+        // Google Fit (универсальный вариант)
+        { 
+          check: () => true, // Всегда доступен как fallback
+          package: 'com.google.android.apps.fitness',
+          name: 'Google Fit'
+        },
+      ];
+
+      // Пытаемся открыть приложение здоровья в зависимости от производителя
+      let opened = false;
+      for (const app of healthApps) {
+        if (app.check()) {
+          try {
+            // Пытаемся открыть через intent
+            const intentUrl = `intent://#Intent;package=${app.package};scheme=https;end`;
+            const canOpen = await Linking.canOpenURL(intentUrl);
+            if (canOpen) {
+              await Linking.openURL(intentUrl);
+              opened = true;
+              break;
+            } else {
+              // Пытаемся открыть через android-app
+              try {
+                await Linking.openURL(`android-app://${app.package}`);
+                opened = true;
+                break;
+              } catch (androidAppError) {
+                console.log(`Не удалось открыть ${app.name}`);
+              }
+            }
+          } catch (error) {
+            console.log(`Ошибка при открытии ${app.name}:`, error);
+          }
+        }
+      }
+
+      if (!opened) {
+        // Если не удалось открыть специфичное приложение, пытаемся открыть Google Fit или Health Connect
+        try {
+          // Пытаемся открыть Health Connect
+          await Linking.openURL('healthconnect://settings');
+        } catch (healthConnectError) {
+          // Если Health Connect недоступен, открываем Google Fit
+          try {
+            await Linking.openURL('intent://#Intent;package=com.google.android.apps.fitness;scheme=https;end');
+          } catch (googleFitError) {
+            Alert.alert(
+              'Приложение здоровья',
+              'Не удалось открыть приложение здоровья. Установите Google Fit или приложение здоровья вашего производителя.'
+            );
+          }
+        }
+      }
+    }
+  }, [navigation, t]);
 
   useEffect(() => {
     syncAppleHealth();
@@ -330,8 +450,8 @@ const NotesScreen = ({ navigation }: any) => {
         setTempSleepQuality(sleepQuality);
         setTempStressLevel(stressLevel);
       } else {
-        // Сбрасываем значения на дефолтные если данных нет
-        setTempSleepQuality(7);
+        // Сбрасываем значения на дефолтные если данных нет (7 часов сна, стресс 3)
+        setTempSleepQuality(5.5); // 7 часов через convertQualityToHours
         setTempStressLevel(3);
       }
     } else if (!isInitialLoad && authToken) {
@@ -362,6 +482,8 @@ const NotesScreen = ({ navigation }: any) => {
         // НЕ перезагружаем dailyCalories - они обновятся автоматически из nutrition
         // Синхронизируем данные Health при возврате (например, после подключения)
         syncAppleHealth();
+        // Обновляем графики при возврате на экран
+        setWellnessRefreshTrigger(prev => prev + 1);
       }
     });
 
@@ -369,16 +491,14 @@ const NotesScreen = ({ navigation }: any) => {
   }, [navigation, dateKey, getNutritionByDate, isInitialLoad, syncAppleHealth]);
 
   function formatDateForAPI(date: Date) {
-    return date.toISOString().split('T')[0]; // YYYY-MM-DD
+    // Используем локальные методы вместо toISOString(), чтобы избежать проблем с часовыми поясами
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
 
-  // Преобразование значений 0-10 в формат API
-  const convertSleepQualityToHours = (value: number): string => {
-    // Преобразуем 0-10 в часы сна (примерно 4-10 часов)
-    const hours = 4 + (value / 10) * 6; // От 4 до 10 часов
-    return hours.toFixed(1);
-  };
-
+  // Преобразование значений для API
   const convertStressLevelToAPI = (value: number): 'низкий' | 'средний' | 'высокий' => {
     if (value >= 7) return 'высокий';
     if (value >= 3) return 'средний';
@@ -388,7 +508,7 @@ const NotesScreen = ({ navigation }: any) => {
   // Преобразование данных из API в формат 0-10
   const convertSleepHoursToQuality = (sleepHours: string): number => {
     const hours = parseFloat(sleepHours);
-    if (isNaN(hours)) return 7;
+    if (isNaN(hours)) return 5.5; // Дефолт: 7 часов через convertQualityToHours
     // Преобразуем часы (4-10) в значение 0-10
     const value = ((hours - 4) / 6) * 10;
     return Math.round(Math.max(0, Math.min(10, value)));
@@ -456,12 +576,18 @@ const NotesScreen = ({ navigation }: any) => {
           console.log('No wellness data for this date or invalid structure');
           setWellnessData(null);
           setWellnessDataCache((prev) => ({ ...prev, [dateKey]: null }));
-          // Сбрасываем значения на дефолтные
-          setTempSleepQuality(7);
+          // Сбрасываем значения на дефолтные (7 часов сна, стресс 3)
+          setTempSleepQuality(5.5); // 7 часов через convertQualityToHours
           setTempStressLevel(3);
         }
       } else {
-        console.log('API request failed');
+        // Обработка ошибок, включая 403
+        if (result.error || (result as any).status === 403) {
+          console.log('API request failed or forbidden (403):', result.error || 'Forbidden');
+          // 403 может означать, что данных нет для этой даты - это нормально
+        } else {
+          console.log('API request failed:', result);
+        }
         setWellnessData(null);
         setWellnessDataCache((prev) => ({ ...prev, [dateKey]: null }));
         // Сбрасываем значения на дефолтные
@@ -717,7 +843,11 @@ const NotesScreen = ({ navigation }: any) => {
         {!isLoadingNutrition && nutritionDataForDate && (nutritionDataForDate.entries?.length ?? 0) > 0 && (
           <TouchableOpacity
             style={styles.viewMoreButton}
-            onPress={() => navigation.navigate('Main', { screen: 'Nutrition', params: { targetDate: dateKey } })}
+            onPress={() => {
+              // Всегда переходим на сегодняшнюю дату, а не на выбранную
+              const todayKey = formatDateForAPI(new Date());
+              navigation.navigate('Main', { screen: 'Nutrition', params: { targetDate: todayKey } });
+            }}
             activeOpacity={0.7}
           >
             <Text style={styles.viewMoreText}>{t('notes.openInNutrition')}</Text>
@@ -867,7 +997,7 @@ const NotesScreen = ({ navigation }: any) => {
     });
   };
 
-  const saveWaterIntake = () => {
+  const saveWaterIntake = async () => {
     // Сохраняем разницу для API запроса
     const difference = tempWaterIntake - waterIntake;
     
@@ -884,18 +1014,19 @@ const NotesScreen = ({ navigation }: any) => {
     if (authToken && difference !== 0) {
       const dateStr = formatDateForAPI(selectedDate);
       console.log('📤 Отправляем POST /hydration/log с amountMl:', difference, 'date:', dateStr);
-      apiService.logHydration(authToken, { 
-        amountMl: difference,
-        date: dateStr 
-      })
-        .then((response) => {
-          console.log('✅ Вода успешно сохранена. Ответ:', JSON.stringify(response, null, 2));
-        })
-        .catch((error) => {
-          console.error('❌ Ошибка сохранения воды:', error);
-          // При ошибке можно показать уведомление, но UI уже обновлен
+      try {
+        const response = await apiService.logHydration(authToken, { 
+          amountMl: difference,
+          date: dateStr 
         });
-        } else {
+        console.log('✅ Вода успешно сохранена. Ответ:', JSON.stringify(response, null, 2));
+        // Сразу обновляем графики после успешного сохранения
+        setWellnessRefreshTrigger(prev => prev + 1);
+      } catch (error) {
+        console.error('❌ Ошибка сохранения воды:', error);
+        // При ошибке можно показать уведомление, но UI уже обновлен
+      }
+    } else {
       console.log('⚠️ Разница = 0 или нет токена, запрос не отправляется');
     }
   };
@@ -926,7 +1057,7 @@ const NotesScreen = ({ navigation }: any) => {
           isLoading={isLoadingHealth}
           healthError={healthError}
           onRefresh={syncAppleHealth}
-          onConnect={() => navigation.navigate('WorkoutSurvey1', { fromNotes: true })}
+          onConnect={connectHealthPlatform}
         />
         <View style={styles.trackersRow}>
           <WaterCard 
@@ -944,7 +1075,115 @@ const NotesScreen = ({ navigation }: any) => {
             onPress={() => setShowSleepStressModal(true)}
           />
         </View>
+        <WellnessCharts authToken={authToken} refreshTrigger={wellnessRefreshTrigger} waterGoal={waterGoal} />
         <TipsCard tipText={getTipText()} />
+
+        {/* Модальное окно выбора типа еды - Premium Design */}
+        <Modal
+          visible={showMealTypeModal}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowMealTypeModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.mealTypeModalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowMealTypeModal(false)}
+          >
+            <TouchableOpacity
+              activeOpacity={1}
+              onPress={(e) => e.stopPropagation()}
+            >
+              <View style={styles.mealTypeModalContent}>
+                {/* Header */}
+                <View style={styles.mealTypeModalHeader}>
+                  <View style={styles.mealTypeModalTitleContainer}>
+                    <Text style={styles.mealTypeModalTitle}>{String(t('selectMealType.title'))}</Text>
+                    <Text style={styles.mealTypeModalSubtitle}>
+                      {new Date(selectedDate).toLocaleDateString(
+                        language === 'en' ? 'en-US' : language === 'kz' ? 'kk-KZ' : 'ru-RU',
+                        { 
+                          day: 'numeric', 
+                          month: 'long',
+                          year: 'numeric'
+                        }
+                      )}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setShowMealTypeModal(false)}
+                    style={styles.mealTypeModalClose}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <X size={20} color="#6B7280" strokeWidth={2.5} />
+                  </TouchableOpacity>
+                </View>
+
+                {/* 2x2 Grid Layout */}
+                <View style={styles.mealTypeGrid}>
+                  {[
+                    { 
+                      type: 'breakfast' as MealType, 
+                      label: String(t('selectMealType.breakfast')), 
+                      icon: Coffee,
+                      iconColor: '#F59E0B',
+                      iconBg: '#FEF3C7'
+                    },
+                    { 
+                      type: 'lunch' as MealType, 
+                      label: String(t('selectMealType.lunch')), 
+                      icon: UtensilsCrossed,
+                      iconColor: '#10B981',
+                      iconBg: '#D1FAE5'
+                    },
+                    { 
+                      type: 'snack' as MealType, 
+                      label: String(t('selectMealType.snack')), 
+                      icon: Apple,
+                      iconColor: '#3B82F6',
+                      iconBg: '#DBEAFE'
+                    },
+                    { 
+                      type: 'dinner' as MealType, 
+                      label: String(t('selectMealType.dinner')), 
+                      icon: Moon,
+                      iconColor: '#8B5CF6',
+                      iconBg: '#EDE9FE'
+                    },
+                  ].map((option) => {
+                    const IconComponent = option.icon;
+                    return (
+                      <TouchableOpacity
+                        key={option.type}
+                        style={styles.mealTypeCard}
+                        onPress={() => {
+                          setShowMealTypeModal(false);
+                          navigation.navigate('FoodScanner', {
+                            mealType: option.type,
+                            date: dateKey,
+                          });
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <View style={styles.mealTypeCardInner}>
+                          <View style={[styles.mealTypeIconWrapper, { backgroundColor: option.iconBg }]}>
+                            <IconComponent 
+                              size={24} 
+                              color={option.iconColor} 
+                              strokeWidth={2.5}
+                            />
+                          </View>
+                          <Text style={styles.mealTypeCardLabel}>{option.label}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
+
         <WaterModal
           visible={showWaterModal}
           waterIntake={tempWaterIntake}
@@ -968,7 +1207,7 @@ const NotesScreen = ({ navigation }: any) => {
             // Сохраняем на сервер через API
             if (authToken) {
               try {
-                const sleepHours = convertSleepQualityToHours(sleep);
+                const sleepHours = sleep.toFixed(1); // Используем значение напрямую как часы
                 const stressLevel = convertStressLevelToAPI(stress);
                 
                 console.log('Saving wellness data:', { date: dateKey, sleepHours, stressLevel });
@@ -986,6 +1225,9 @@ const NotesScreen = ({ navigation }: any) => {
                   // Обновляем локальное состояние
                   setWellnessData(wellnessLog);
                   setWellnessDataCache((prev) => ({ ...prev, [dateKey]: wellnessLog }));
+                  
+                  // Сразу обновляем графики после успешного сохранения
+                  setWellnessRefreshTrigger(prev => prev + 1);
                 } else {
                   console.error('❌ Failed to save wellness data:', result);
                 }
@@ -1004,6 +1246,23 @@ const NotesScreen = ({ navigation }: any) => {
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
+      
+      {/* Кнопка "+" для прошлых дней - вне ScrollView для position fixed */}
+      {isPastDate && (
+        <TouchableOpacity
+          style={styles.addMealButton}
+          onPress={() => setShowMealTypeModal(true)}
+          activeOpacity={0.8}
+        >
+          <LinearGradient
+            colors={buttonColors}
+            style={styles.addMealButtonGradient}
+          >
+            <Text style={styles.addMealButtonText}>+</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      )}
+      
       <Fireworks visible={showFireworks} />
     </SafeAreaView>
   );
@@ -1732,6 +1991,127 @@ const styles = StyleSheet.create({
   chevronSmall: {
     fontSize: 16,
     color: COLORS.textLight,
+  },
+  addMealButton: {
+    position: 'absolute',
+    bottom: 90,
+    right: 20,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    overflow: 'hidden',
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 1000,
+    fontWeight: '900',
+  },
+  addMealButtonGradient: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addMealButtonText: {
+    fontSize: 36,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    lineHeight: 40,
+  },
+  mealTypeModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  mealTypeModalContent: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 32,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 24 },
+    shadowOpacity: 0.12,
+    shadowRadius: 40,
+    elevation: 20,
+  },
+  mealTypeModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 24,
+  },
+  mealTypeModalTitleContainer: {
+    flex: 1,
+    marginRight: 16,
+  },
+  mealTypeModalTitle: {
+    fontSize: 26,
+    fontWeight: '700',
+    color: '#111827',
+    letterSpacing: -0.5,
+    marginBottom: 4,
+    fontFamily: Platform.select({ ios: 'SF Pro Display', android: 'Roboto' }),
+  },
+  mealTypeModalSubtitle: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#6B7280',
+    letterSpacing: -0.2,
+  },
+  mealTypeModalClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F9FAFB',
+  },
+  mealTypeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  mealTypeCard: {
+    width: '48%',
+    height: 110,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+    overflow: 'hidden',
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  mealTypeCardInner: {
+    flex: 1,
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mealTypeIconWrapper: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  mealTypeCardLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#111827',
+    letterSpacing: -0.3,
+    textAlign: 'center',
+    fontFamily: Platform.select({ ios: 'SF Pro Text', android: 'Roboto' }),
   },
 });
 

@@ -56,17 +56,13 @@ const WorkoutsScreen = ({ navigation }) => {
     updateUserData('activityLevel', activityLevel);
     
     setTimeout(() => {
-      navigation.navigate('Source');
+      navigation.navigate('HeightWeight');
     }, 400);
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <NavBar
-        onBack={() => navigation.goBack()}
-        currentStep={3}
-        totalSteps={10}
-      />
+      <NavBar onBack={() => navigation.goBack()} currentStep={3} totalSteps={9} />
       
       <ScrollView 
         style={styles.content} 

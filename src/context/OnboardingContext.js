@@ -1,8 +1,9 @@
 import React, { createContext, useState, useContext, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Platform, Alert } from 'react-native';
 import { apiService } from '../services/api';
+import { areNotificationsSupported } from '../utils/notifications';
 import {
   saveSecureToken,
   getSecureToken,
@@ -60,8 +61,15 @@ export const OnboardingProvider = ({ children }) => {
 
   /**
    * Регистрация устройства для push-уведомлений на бэкенде
+   * Отключено на Android в Expo Go из-за ограничений SDK 53+
    */
-  const registerDeviceNotifications = async () => {
+  const registerDeviceNotifications = async (userLanguage = null) => {
+    // Проверяем поддержку уведомлений (отключаем в Expo Go на Android)
+    if (!areNotificationsSupported()) {
+      console.log('Push notifications not supported on this platform/environment');
+      return;
+    }
+
     try {
       if (!authToken) {
         console.log('No auth token, skipping device registration');
@@ -69,12 +77,18 @@ export const OnboardingProvider = ({ children }) => {
       }
 
       // Запрашиваем разрешения
-      const { status: existingStatus } = await Notifications.getPermissionsAsync();
-      let finalStatus = existingStatus;
+      let finalStatus;
+      try {
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        finalStatus = existingStatus;
 
-      if (existingStatus !== 'granted') {
-        const { status } = await Notifications.requestPermissionsAsync();
-        finalStatus = status;
+        if (existingStatus !== 'granted') {
+          const { status } = await Notifications.requestPermissionsAsync();
+          finalStatus = status;
+        }
+      } catch (error) {
+        console.warn('Failed to request notification permissions:', error);
+        return;
       }
 
       if (finalStatus !== 'granted') {
@@ -83,22 +97,58 @@ export const OnboardingProvider = ({ children }) => {
       }
 
       // Получаем push token (Expo)
-      const expoToken = (await Notifications.getExpoPushTokenAsync()).data;
+      let expoToken;
+      try {
+        expoToken = (await Notifications.getExpoPushTokenAsync()).data;
+      } catch (error) {
+        console.warn('Failed to get Expo push token:', error);
+        return;
+      }
 
       // Платформа
       const platform =
         Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
 
-      // Таймзона и локаль
+      // Таймзона
       let timeZone = 'UTC';
-      let locale = 'ru-RU';
       try {
         const opts = Intl.DateTimeFormat().resolvedOptions();
         if (opts.timeZone) timeZone = opts.timeZone;
-        if (opts.locale) locale = opts.locale;
       } catch (e) {
-        console.log('Failed to resolve Intl options, using defaults', e);
+        console.log('Failed to resolve Intl timezone, using defaults', e);
       }
+
+      // Локаль: используем язык приложения, выбранный пользователем
+      // Это важно для правильной локализации уведомлений!
+      let appLanguage = userLanguage || userData?.language;
+      
+      // Если язык не передан, пытаемся загрузить из AsyncStorage
+      if (!appLanguage) {
+        try {
+          const savedLanguage = await AsyncStorage.getItem('app_language');
+          if (savedLanguage && (savedLanguage === 'ru' || savedLanguage === 'en' || savedLanguage === 'kz')) {
+            appLanguage = savedLanguage;
+          }
+        } catch (error) {
+          console.warn('Failed to load saved language:', error);
+        }
+      }
+      
+      // По умолчанию - русский
+      appLanguage = appLanguage || 'ru';
+      
+      let locale = 'ru-RU'; // По умолчанию
+      
+      // Конвертируем язык приложения в формат локали
+      if (appLanguage === 'en') {
+        locale = 'en-US';
+      } else if (appLanguage === 'kz') {
+        locale = 'kk-KZ'; // Казахский
+      } else {
+        locale = 'ru-RU';
+      }
+      
+      console.log(`📱 Using language '${appLanguage}' (locale: ${locale}) for notifications`);
 
       const payload = {
         token: expoToken,
@@ -109,12 +159,18 @@ export const OnboardingProvider = ({ children }) => {
         breakfastTime: '09:00',
         lunchTime: '13:00',
         dinnerTime: '19:00',
+        enableMealReminders: true, // Включаем напоминания о еде по умолчанию
       };
 
-      console.log('Registering device for notifications:', payload);
+      console.log('📱 Registering device for notifications:', { 
+        ...payload, 
+        token: expoToken?.substring(0, 20) + '...' // Не логируем полный токен
+      });
       const response = await apiService.registerDeviceAuthorization(authToken, payload);
-      if (!response.success) {
-        console.warn('Device registration failed:', response.error);
+      if (response.success) {
+        console.log('✅ Device registered for push notifications');
+      } else {
+        console.warn('❌ Device registration failed:', response.error);
       }
     } catch (error) {
       console.error('Device registration exception:', error);
@@ -340,11 +396,20 @@ export const OnboardingProvider = ({ children }) => {
         weight: dataToUse.weight,
         goal: dataToUse.goal,
         targetWeight: dataToUse.targetWeight,
+        age: dataToUse.age,
         speed: dataToUse.speed,
         dietType: dataToUse.dietType,
         weightFluctuation: dataToUse.weightFluctuation,
         useManualCalories: dataToUse.useManualCalories || false,
         manualDailyCalories: dataToUse.manualDailyCalories || undefined,
+        // Добавляем данные о питании если они есть
+        ...(dataToUse.dailyCalories && {
+          dailyCalories: dataToUse.dailyCalories,
+          dailyProteins: dataToUse.dailyProteins,
+          dailyCarbs: dataToUse.dailyCarbs,
+          dailyFats: dataToUse.dailyFats,
+          dailyWaterMl: dataToUse.dailyWaterMl,
+        }),
       };
 
       // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
@@ -387,6 +452,11 @@ export const OnboardingProvider = ({ children }) => {
 
         // Регистрируем устройство для уведомлений
         await registerDeviceNotifications();
+        
+        // Очищаем сохраненные данные телефона/Google/Apple если они были
+        setGoogleAuthData(null);
+        // Сбрасываем флаг нового пользователя в опросе
+        setIsNewUserInOnboarding(false);
         
         // Если использовали прямые данные, обновляем контекст
         if (directData) {
@@ -460,6 +530,10 @@ export const OnboardingProvider = ({ children }) => {
       weightFluctuation: '',
     });
     setUserProfile(null);
+    // Очищаем кэш Google/Apple авторизации
+    setGoogleAuthData(null);
+    // Сбрасываем флаг нового пользователя в онбординге
+    setIsNewUserInOnboarding(false);
   };
 
   /**
@@ -470,19 +544,62 @@ export const OnboardingProvider = ({ children }) => {
    */
   const checkEmailByGoogle = async (accessToken, email, userData = {}) => {
     try {
-      console.log('💾 Saving Google auth data for registration:', { email, hasToken: !!accessToken });
+      console.log('💾 Saving Google auth data for registration:', { 
+        email, 
+        hasToken: !!accessToken,
+        userId: userData.userId,
+        userIdType: typeof userData.userId,
+        hasOnboardingToken: !!userData.onboardingToken,
+        provider: userData.provider,
+        fullUserData: JSON.stringify(userData, null, 2),
+      });
+      
+      // ВАЖНО: Проверяем что userId передан
+      if (!userData.userId) {
+        console.error('❌ ERROR: userId is missing in userData!');
+        console.log('🔍 Full userData received:', JSON.stringify(userData, null, 2));
+      }
       
       // Сохраняем данные Google для последующей регистрации
-      // Сохраняем существующий onboardingToken если он есть
-      setGoogleAuthData(prev => ({
-        ...prev,
-        accessToken, // Clerk session token
+      // ВАЖНО: Полностью перезаписываем данные, чтобы не смешивать с Apple данными
+      // ВАЖНО: userId ОБЯЗАТЕЛЕН для Clerk токенов!
+      const userIdToStore = userData.userId;
+      
+      if (!userIdToStore) {
+        console.error('❌ CRITICAL ERROR: userId is missing in userData when saving Google auth data!');
+        console.error('🔍 This will cause registration to fail!');
+        console.error('🔍 userData received:', JSON.stringify(userData, null, 2));
+      }
+      
+      setGoogleAuthData(prev => {
+        const newData = {
+          accessToken, // Clerk session token или idToken из ответа
         user: { email, ...userData },
         email, // Сохраняем email отдельно для удобства
-        userId: userData.userId, // Сохраняем userId если он есть
-        // Сохраняем onboardingToken если он уже был установлен в googleSignIn
-        onboardingToken: prev?.onboardingToken || undefined,
-      }));
+          userId: userIdToStore, // Сохраняем userId - ВАЖНО для Clerk токенов! БЕЗ fallback на null
+          provider: userData.provider || 'google', // Используем провайдера из userData или 'google' по умолчанию
+          // Используем onboardingToken из userData (idToken из ответа бэкенда) или accessToken
+          onboardingToken: userData.onboardingToken || accessToken,
+        };
+        console.log('💾 Google auth data saved:', {
+          hasAccessToken: !!newData.accessToken,
+          email: newData.email,
+          userId: newData.userId,
+          userIdType: typeof newData.userId,
+          hasUserId: !!newData.userId, // ВАЖНО: проверяем что userId сохранен
+          provider: newData.provider,
+          hasOnboardingToken: !!newData.onboardingToken,
+        });
+        
+        if (!newData.userId) {
+          console.error('❌ WARNING: userId is missing in saved Google auth data!');
+          console.error('🔍 This will cause registration to fail!');
+        } else {
+          console.log('✅ userId successfully saved:', newData.userId);
+        }
+        
+        return newData;
+      });
       
       // Устанавливаем флаг, что новый пользователь проходит опрос
       // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
@@ -506,6 +623,94 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
+   * Сохранение данных Apple для регистрации после опроса
+   * @param {string} accessToken - Clerk session token (idToken)
+   * @param {string} email - Email пользователя от Clerk
+   * @param {object} userData - Дополнительные данные пользователя (name и т.д.)
+   */
+  const checkEmailByApple = async (accessToken, email, userData = {}) => {
+    try {
+      console.log('💾 Saving Apple auth data for registration:', { 
+        email, 
+        hasToken: !!accessToken,
+        hasOnboardingToken: !!userData.onboardingToken,
+        userId: userData.userId,
+      });
+      
+      // Сохраняем данные Apple для последующей регистрации
+      // ВАЖНО: Полностью перезаписываем данные, чтобы не смешивать с Google данными
+      setGoogleAuthData(prev => {
+        const newData = {
+          accessToken, // Clerk session token или idToken из ответа
+          user: { email, ...userData },
+          email, // Сохраняем email отдельно для удобства
+          userId: userData.userId, // Сохраняем userId если он есть
+          provider: userData.provider || 'apple', // Используем провайдера из userData или 'apple' по умолчанию
+          // Используем onboardingToken из userData (idToken из ответа бэкенда) или accessToken
+          onboardingToken: userData.onboardingToken || accessToken,
+        };
+        console.log('💾 Apple auth data saved:', { 
+          hasAccessToken: !!newData.accessToken, 
+          email: newData.email, 
+          userId: newData.userId,
+          provider: newData.provider,
+          hasOnboardingToken: !!newData.onboardingToken,
+          prevProvider: prev?.provider,
+        });
+        return newData;
+      });
+      
+      // Устанавливаем флаг, что новый пользователь проходит опрос
+      // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
+      setIsNewUserInOnboarding(true);
+      
+      // Обновляем данные пользователя из Apple
+      updateMultipleFields({
+        name: userData.name || '',
+        email: email,
+      });
+      
+      console.log('✅ Apple auth data saved successfully, isNewUserInOnboarding = true');
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving Apple auth data:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка сохранения данных Apple' 
+      };
+    }
+  };
+
+  /**
+   * Сохранение номера телефона для регистрации после опроса
+   * @param {string} phone - Номер телефона пользователя
+   */
+  const checkEmailByPhone = async (phone) => {
+    try {
+      console.log('💾 Saving phone auth data for registration:', { phone });
+      
+      // Сохраняем номер телефона для последующей регистрации
+      setGoogleAuthData(prev => ({
+        ...prev,
+        phone, // Номер телефона
+        provider: 'phone', // Флаг провайдера
+      }));
+      
+      // Устанавливаем флаг, что новый пользователь проходит опрос
+      setIsNewUserInOnboarding(true);
+      
+      console.log('✅ Phone auth data saved successfully, isNewUserInOnboarding = true');
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving phone auth data:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка сохранения данных телефона' 
+      };
+    }
+  };
+
+  /**
    * Вход через Google
    * @param {object} payload - объект с idToken (Google ID Token или Clerk session token) и опционально onboardingData
    */
@@ -523,7 +728,17 @@ export const OnboardingProvider = ({ children }) => {
       }
 
       if (response.success && response.data) {
-        const { isNewUser, requiresOnboarding, access_token } = response.data;
+        const { isNewUser, requiresOnboarding, access_token, idToken, accountExists, action } = response.data;
+        
+        // ПРИОРИТЕТ 1: Проверяем конфликт аккаунтов ДО всех остальных проверок
+        if (accountExists === true || action === 'account_conflict') {
+          console.log('⚠️ Account conflict detected in googleSignIn - returning conflict data');
+          // Возвращаем данные о конфликте, чтобы GoogleSignInButton мог обработать диалог
+          return { success: true, data: response.data, accountExists: true };
+        }
+        
+        // Бэкенд возвращает idToken (Clerk session token), используем его как onboardingToken
+        const onboardingToken = access_token || idToken;
         
         // Если это новый пользователь, сохраняем токен для последующего завершения onboarding
         // Но НЕ загружаем профиль и НЕ переключаемся на главный экран
@@ -535,13 +750,20 @@ export const OnboardingProvider = ({ children }) => {
           
           // Сохраняем токен во временное хранилище для использования при завершении опроса
           // НЕ сохраняем в authToken, чтобы не переключать навигацию
-          if (access_token) {
+          if (onboardingToken) {
             // Сохраняем токен в googleAuthData для использования при завершении опроса
-            setGoogleAuthData(prev => ({
-              ...prev,
-              onboardingToken: access_token, // JWT токен для завершения onboarding
-            }));
-            console.log('💾 Saved onboarding token for later use');
+            setGoogleAuthData(prev => {
+              const newData = {
+                ...prev, // Сохраняем предыдущие данные (если есть)
+                onboardingToken: onboardingToken, // Используем idToken из ответа
+                provider: response.data.profile?.provider || 'google', // Флаг провайдера из ответа
+              };
+              console.log('💾 Saved onboarding token for later use (Google):', {
+                hasOnboardingToken: !!newData.onboardingToken,
+                provider: newData.provider,
+              });
+              return newData;
+            });
           }
           
           // НЕ загружаем профиль, НЕ переключаем навигацию
@@ -552,20 +774,29 @@ export const OnboardingProvider = ({ children }) => {
         // Если это существующий пользователь - сохраняем токен и загружаем профиль
         console.log('🔐 Existing user - saving token and loading profile');
         
+        // Безопасно получаем данные пользователя
+        const userData = response.data.user || response.data.profile || {};
+        
         // Сохраняем токен и данные пользователя
-        await saveAuthToken(response.data.access_token, response.data.user);
+        if (response.data.access_token) {
+          await saveAuthToken(response.data.access_token, userData);
+        }
         
         // Загружаем полный профиль с сервера
+        if (response.data.access_token) {
         await loadUserProfile(response.data.access_token);
+        }
 
         // Регистрируем устройство для уведомлений
         await registerDeviceNotifications();
         
-        // Обновляем данные пользователя
+        // Обновляем данные пользователя (если есть)
+        if (userData.email || userData.name) {
         updateMultipleFields({
-          email: response.data.user.email,
-          name: response.data.user.name,
+            email: userData.email,
+            name: userData.name,
         });
+        }
         
         // Очищаем сохраненные данные Google
         setGoogleAuthData(null);
@@ -584,9 +815,96 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
+   * Вход через Apple (Clerk session token, mobile)
+   * Логика идентична Google, но обращается к appleSignIn на бэкенде
+   */
+  const appleSignIn = async (payload) => {
+    try {
+      console.log('Apple Sign In with idToken...');
+      
+      const response = await apiService.appleSignIn(payload);
+
+      console.log('Apple Sign In response:', response);
+
+      if (!response) {
+        console.error('Response is null or undefined');
+        return { success: false, error: 'Не удалось получить ответ от сервера' };
+      }
+
+      if (response.success && response.data) {
+        const { isNewUser, requiresOnboarding, access_token, idToken, accountExists, action } = response.data;
+        
+        // ПРИОРИТЕТ 1: Проверяем конфликт аккаунтов ДО всех остальных проверок
+        if (accountExists === true || action === 'account_conflict') {
+          console.log('⚠️ Account conflict detected in appleSignIn - returning conflict data');
+          // Возвращаем данные о конфликте, чтобы AppleSignInButton мог обработать диалог
+          return { success: true, data: response.data, accountExists: true };
+        }
+        
+        // Бэкенд возвращает idToken (Clerk session token), используем его как onboardingToken
+        const onboardingToken = access_token || idToken;
+        
+        if (isNewUser === true || isNewUser === 'true' || requiresOnboarding === true) {
+          console.log('🆕 New user detected in appleSignIn - saving token for onboarding completion');
+          setIsNewUserInOnboarding(true);
+          if (onboardingToken) {
+            // ВАЖНО: Сохраняем только onboardingToken и provider, остальные данные будут сохранены в checkEmailByApple
+            setGoogleAuthData(prev => {
+              const newData = {
+                ...prev, // Сохраняем предыдущие данные (если есть)
+                onboardingToken: onboardingToken, // Используем idToken из ответа
+                provider: response.data.profile?.provider || 'apple', // Флаг провайдера из ответа
+              };
+              console.log('💾 Saved onboarding token for later use (Apple):', {
+                hasOnboardingToken: !!newData.onboardingToken,
+                provider: newData.provider,
+                hasPrevData: !!prev,
+              });
+              return newData;
+            });
+          }
+          return { success: true, data: response.data, isNewUser: true };
+        }
+
+        console.log('🔐 Existing user (Apple) - saving token and loading profile');
+        
+        // Безопасно получаем данные пользователя
+        const userData = response.data.user || response.data.profile || {};
+        
+        if (response.data.access_token) {
+          await saveAuthToken(response.data.access_token, userData);
+        }
+        if (response.data.access_token) {
+          await loadUserProfile(response.data.access_token);
+        }
+        await registerDeviceNotifications();
+        
+        // Обновляем данные пользователя (если есть)
+        if (userData.email || userData.name) {
+          updateMultipleFields({
+            email: userData.email,
+            name: userData.name,
+          });
+        }
+        
+        setGoogleAuthData(null);
+        return { success: true, data: response.data, isNewUser: false };
+      } else {
+        return { success: false, error: response.error || 'Ошибка входа через Apple' };
+      }
+    } catch (error) {
+      console.error('Apple Sign In exception:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка входа через Apple' 
+      };
+    }
+  };
+
+  /**
    * Регистрация через Google после прохождения опроса
    */
-  const registerWithGoogle = async () => {
+  const registerWithGoogle = async (nutrition = null) => {
     if (!googleAuthData) {
       return { success: false, error: 'Данные Google не найдены' };
     }
@@ -604,11 +922,19 @@ export const OnboardingProvider = ({ children }) => {
         weight: userData.weight,
         goal: userData.goal,
         targetWeight: userData.targetWeight,
-        speed: userData.speed,
         dietType: userData.dietType,
         weightFluctuation: userData.weightFluctuation,
+        age: userData.age,
         useManualCalories: userData.useManualCalories || false,
         manualDailyCalories: userData.manualDailyCalories || undefined,
+        // Добавляем данные о питании если они есть
+        ...(nutrition && {
+          dailyCalories: nutrition.dailyCalories,
+          dailyProteins: nutrition.dailyProteins,
+          dailyCarbs: nutrition.dailyCarbs,
+          dailyFats: nutrition.dailyFats,
+          dailyWaterMl: nutrition.dailyWaterMl,
+        }),
       };
 
       // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
@@ -631,15 +957,118 @@ export const OnboardingProvider = ({ children }) => {
         delete onboardingData.manualDailyCalories;
       }
 
-      // Проверяем, есть ли сохраненный токен для завершения onboarding
-      if (googleAuthData.onboardingToken) {
-        console.log('✅ Using saved onboarding token to complete registration');
+      // Используем сохраненный idToken (onboardingToken) для завершения onboarding
+      const idToken = googleAuthData.onboardingToken || googleAuthData.accessToken;
+      
+      if (idToken) {
+        console.log('✅ Using saved idToken to complete registration');
+        console.log('🔍 Google auth data:', {
+          hasIdToken: !!idToken,
+          userId: googleAuthData.userId,
+          provider: googleAuthData.provider,
+          email: googleAuthData.email,
+        });
         
-        // Используем новый эндпоинт для завершения onboarding
-        const response = await apiService.completeOnboarding(
-          googleAuthData.onboardingToken,
-          onboardingData
-        );
+        // Используем новый эндпоинт для завершения onboarding с правильным форматом
+        const payload = {
+          idToken: idToken,
+          isClerkToken: true, // Для Google и Apple это Clerk токен
+          onboardingData: onboardingData,
+        };
+        
+        // ВАЖНО: userId обязателен для Clerk токенов, проверяем что он есть
+        // Пробуем получить userId из разных источников
+        const userIdToUse = googleAuthData.userId || googleAuthData.user?.userId || googleAuthData.user?.clerkId;
+        
+        if (userIdToUse) {
+          payload.userId = userIdToUse;
+          console.log('✅ userId found:', userIdToUse);
+        } else {
+          console.error('❌ userId NOT found in googleAuthData! This will cause an error.');
+          console.log('🔍 Full googleAuthData:', JSON.stringify(googleAuthData, null, 2));
+          // Не продолжаем без userId, так как бэкенд требует его
+          return { 
+            success: false, 
+            error: 'userId не найден в сохраненных данных. Пожалуйста, попробуйте войти снова.' 
+          };
+        }
+        
+        console.log('📝 Sending complete-onboarding request:', {
+          hasIdToken: !!payload.idToken,
+          isClerkToken: payload.isClerkToken,
+          hasUserId: !!payload.userId,
+          userId: payload.userId,
+          onboardingDataKeys: Object.keys(payload.onboardingData),
+        });
+        
+        const response = await apiService.completeOnboarding(payload);
+
+        // Проверяем, есть ли конфликт аккаунтов
+        if (response.data?.accountExists === true) {
+          console.log('⚠️ Account conflict detected - showing resolution dialog');
+          
+          // Показываем диалог для разрешения конфликта
+          return new Promise((resolve) => {
+            Alert.alert(
+              'Аккаунт уже существует',
+              'У вас уже есть аккаунт с этим email. Вы можете использовать существующий аккаунт или заменить его данными из нового входа.',
+              [
+                {
+                  text: 'Использовать существующий аккаунт',
+                  style: 'default',
+                  onPress: async () => {
+                    console.log('✅ User chose to use existing account');
+                    const conflictResponse = await apiService.resolveAccountConflict({
+                      idToken: idToken,
+                      isClerkToken: true,
+                      userId: userIdToUse,
+                      useExisting: true,
+                    });
+                    
+                    if (conflictResponse.success && conflictResponse.data) {
+                      await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
+                      await loadUserProfile(conflictResponse.data.access_token);
+                      await registerDeviceNotifications();
+                      setGoogleAuthData(null);
+                      setIsNewUserInOnboarding(false);
+                      console.log('✅ Account conflict resolved - using existing account');
+                      resolve({ success: true, data: conflictResponse.data });
+                    } else {
+                      resolve({ success: false, error: conflictResponse.error || 'Ошибка входа в существующий аккаунт' });
+                    }
+                  },
+                },
+                {
+                  text: 'Заменить данными из нового входа',
+                  style: 'destructive',
+                  onPress: async () => {
+                    console.log('✅ User chose to replace with new data');
+                    const conflictResponse = await apiService.resolveAccountConflict({
+                      idToken: idToken,
+                      isClerkToken: true,
+                      userId: userIdToUse,
+                      useExisting: false,
+                      onboardingData: onboardingData,
+                    });
+                    
+                    if (conflictResponse.success && conflictResponse.data) {
+                      await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
+                      await loadUserProfile(conflictResponse.data.access_token);
+                      await registerDeviceNotifications();
+                      setGoogleAuthData(null);
+                      setIsNewUserInOnboarding(false);
+                      console.log('✅ Account conflict resolved - replaced with new data');
+                      resolve({ success: true, data: conflictResponse.data });
+                    } else {
+                      resolve({ success: false, error: conflictResponse.error || 'Ошибка замены данных аккаунта' });
+                    }
+                  },
+                },
+              ],
+              { cancelable: false }
+            );
+          });
+        }
 
         if (response.success && response.data) {
           // Сохраняем новый токен и данные пользователя
@@ -697,6 +1126,212 @@ export const OnboardingProvider = ({ children }) => {
     }
   };
 
+  /**
+   * Регистрация через Apple после прохождения опроса
+   */
+  const registerWithApple = async (nutrition = null) => {
+    if (!googleAuthData) {
+      return { success: false, error: 'Данные Apple не найдены' };
+    }
+
+    try {
+      console.log('📝 Completing onboarding with saved Apple token...');
+      
+      // Подготавливаем данные опроса
+      const onboardingData = {
+        name: userData.name,
+        gender: userData.gender,
+        activityLevel: userData.activityLevel,
+        referralSource: userData.referralSource,
+        height: userData.height,
+        weight: userData.weight,
+        goal: userData.goal,
+        targetWeight: userData.targetWeight,
+        dietType: userData.dietType,
+        weightFluctuation: userData.weightFluctuation,
+        age: userData.age,
+        useManualCalories: userData.useManualCalories || false,
+        manualDailyCalories: userData.manualDailyCalories || undefined,
+        // Добавляем данные о питании если они есть
+        ...(nutrition && {
+          dailyCalories: nutrition.dailyCalories,
+          dailyProteins: nutrition.dailyProteins,
+          dailyCarbs: nutrition.dailyCarbs,
+          dailyFats: nutrition.dailyFats,
+          dailyWaterMl: nutrition.dailyWaterMl,
+        }),
+      };
+
+      // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
+      Object.keys(onboardingData).forEach(key => {
+        if (key === 'useManualCalories') {
+          // Сохраняем useManualCalories всегда
+          return;
+        }
+        if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
+          // Сохраняем manualDailyCalories только если useManualCalories = true
+          return;
+        }
+        if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
+          delete onboardingData[key];
+        }
+      });
+      
+      // Если useManualCalories = false, удаляем manualDailyCalories
+      if (!onboardingData.useManualCalories && onboardingData.manualDailyCalories) {
+        delete onboardingData.manualDailyCalories;
+      }
+
+      // Используем сохраненный idToken (onboardingToken) для завершения onboarding
+      const idToken = googleAuthData.onboardingToken || googleAuthData.accessToken;
+      
+      if (idToken) {
+        console.log('✅ Using saved idToken to complete Apple registration');
+        
+        // Используем новый эндпоинт для завершения onboarding с правильным форматом
+        const payload = {
+          idToken: idToken,
+          isClerkToken: true, // Для Apple это Clerk токен
+          onboardingData: onboardingData,
+        };
+        
+        // Добавляем userId если есть (для Clerk)
+        if (googleAuthData.userId) {
+          payload.userId = googleAuthData.userId;
+        }
+        
+        console.log('📝 Sending complete-onboarding request (Apple):', {
+          hasIdToken: !!payload.idToken,
+          isClerkToken: payload.isClerkToken,
+          hasUserId: !!payload.userId,
+          onboardingDataKeys: Object.keys(payload.onboardingData),
+        });
+        
+        const response = await apiService.completeOnboarding(payload);
+
+        // Проверяем, есть ли конфликт аккаунтов
+        if (response.data?.accountExists === true) {
+          console.log('⚠️ Account conflict detected (Apple) - showing resolution dialog');
+          
+          // Показываем диалог для разрешения конфликта
+          return new Promise((resolve) => {
+            Alert.alert(
+              'Аккаунт уже существует',
+              'У вас уже есть аккаунт с этим email. Вы можете использовать существующий аккаунт или заменить его данными из нового входа.',
+              [
+                {
+                  text: 'Использовать существующий аккаунт',
+                  style: 'default',
+                  onPress: async () => {
+                    console.log('✅ User chose to use existing account (Apple)');
+                    const conflictResponse = await apiService.resolveAccountConflict({
+                      idToken: idToken,
+                      isClerkToken: true,
+                      userId: googleAuthData.userId,
+                      useExisting: true,
+                    });
+                    
+                    if (conflictResponse.success && conflictResponse.data) {
+                      await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
+                      await loadUserProfile(conflictResponse.data.access_token);
+                      await registerDeviceNotifications();
+                      setGoogleAuthData(null);
+                      setIsNewUserInOnboarding(false);
+                      console.log('✅ Account conflict resolved - using existing account (Apple)');
+                      resolve({ success: true, data: conflictResponse.data });
+                    } else {
+                      resolve({ success: false, error: conflictResponse.error || 'Ошибка входа в существующий аккаунт' });
+                    }
+                  },
+                },
+                {
+                  text: 'Заменить данными из нового входа',
+                  style: 'destructive',
+                  onPress: async () => {
+                    console.log('✅ User chose to replace with new data (Apple)');
+                    const conflictResponse = await apiService.resolveAccountConflict({
+                      idToken: idToken,
+                      isClerkToken: true,
+                      userId: googleAuthData.userId,
+                      useExisting: false,
+                      onboardingData: onboardingData,
+                    });
+                    
+                    if (conflictResponse.success && conflictResponse.data) {
+                      await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
+                      await loadUserProfile(conflictResponse.data.access_token);
+                      await registerDeviceNotifications();
+                      setGoogleAuthData(null);
+                      setIsNewUserInOnboarding(false);
+                      console.log('✅ Account conflict resolved - replaced with new data (Apple)');
+                      resolve({ success: true, data: conflictResponse.data });
+                    } else {
+                      resolve({ success: false, error: conflictResponse.error || 'Ошибка замены данных аккаунта' });
+                    }
+                  },
+                },
+              ],
+              { cancelable: false }
+            );
+          });
+        }
+
+        if (response.success && response.data) {
+          // Сохраняем новый токен и данные пользователя
+          await saveAuthToken(response.data.access_token, response.data.user);
+          
+          // Загружаем полный профиль с сервера
+          await loadUserProfile(response.data.access_token);
+
+          // Регистрируем устройство для уведомлений
+          await registerDeviceNotifications();
+          
+          // Очищаем сохраненные данные Apple
+          setGoogleAuthData(null);
+          // Сбрасываем флаг нового пользователя в опросе
+          setIsNewUserInOnboarding(false);
+          
+          console.log('✅ Apple onboarding completed successfully');
+          return { success: true, data: response.data };
+        } else {
+          return { success: false, error: response.error || 'Ошибка завершения onboarding' };
+        }
+      } else {
+        // Fallback: если токена нет, используем старый метод (для обратной совместимости)
+        console.log('⚠️ No onboarding token found, using fallback method for Apple');
+        
+        const payload = {
+          idToken: googleAuthData.accessToken,
+          isClerkToken: true,
+          onboardingData: onboardingData,
+        };
+        
+        if (googleAuthData.userId) {
+          payload.userId = googleAuthData.userId;
+        }
+        
+        const response = await apiService.appleSignIn(payload);
+
+        if (response.success && response.data) {
+          await saveAuthToken(response.data.access_token, response.data.user);
+          await loadUserProfile(response.data.access_token);
+          await registerDeviceNotifications();
+          setGoogleAuthData(null);
+          setIsNewUserInOnboarding(false);
+          return { success: true, data: response.data };
+        } else {
+          return { success: false, error: response.error || 'Ошибка регистрации через Apple' };
+        }
+      }
+    } catch (error) {
+      console.error('Apple Registration exception:', error);
+      return { 
+        success: false, 
+        error: error?.message || error?.toString() || 'Ошибка регистрации через Apple' 
+      };
+    }
+  };
+
   return (
     <OnboardingContext.Provider value={{
       userData,
@@ -707,7 +1342,10 @@ export const OnboardingProvider = ({ children }) => {
       isNewUserInOnboarding,
       setIsNewUserInOnboarding,
       checkEmailByGoogle,
+      checkEmailByApple,
+      checkEmailByPhone,
       registerWithGoogle,
+      registerWithApple,
       saveAuthToken,
       loadAuthToken,
       clearAuthToken,
@@ -715,6 +1353,7 @@ export const OnboardingProvider = ({ children }) => {
       loginUser,
       logoutUser,
       googleSignIn,
+      appleSignIn,
       userProfile,
       isLoadingProfile,
       loadUserProfile,

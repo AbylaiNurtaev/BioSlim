@@ -56,7 +56,15 @@ interface RegisterData {
   weightFluctuation?: string;
   dietType?: string;
   targetWeight?: string;
+  age?: number;
   speed?: string;
+  useManualCalories?: boolean;
+  manualDailyCalories?: number;
+  dailyCalories?: number;
+  dailyProteins?: number;
+  dailyCarbs?: number;
+  dailyFats?: number;
+  dailyWaterMl?: number;
 }
 
 interface LoginData {
@@ -635,52 +643,231 @@ class ApiService {
 
   /**
    * Завершение onboarding для пользователя, который уже получил токен при первом входе
+   * Новый формат: принимает объект с idToken, isClerkToken, userId и onboardingData
    */
   async completeOnboarding(
-    token: string,
-    onboardingData: RegisterData
+    payload: { idToken: string; isClerkToken: boolean; userId?: string; onboardingData: RegisterData } | string,
+    onboardingData?: RegisterData
   ): Promise<ApiResponse<AuthResponse & { requiresOnboarding?: boolean; success?: boolean; message?: string }>> {
+    // Поддержка старого формата для обратной совместимости
+    let idToken: string;
+    let isClerkToken: boolean;
+    let userId: string | undefined;
+    let dataToSanitize: RegisterData;
+
+    if (typeof payload === 'string') {
+      // Старый формат: token, onboardingData
+      idToken = payload;
+      isClerkToken = true; // По умолчанию для обратной совместимости
+      dataToSanitize = onboardingData || {};
+    } else {
+      // Новый формат: объект с idToken, isClerkToken, userId, onboardingData
+      idToken = payload.idToken;
+      isClerkToken = payload.isClerkToken;
+      userId = payload.userId;
+      dataToSanitize = payload.onboardingData;
+    }
+
     // Валидация и санитизация данных
     const sanitizedData: RegisterData = {
-      name: sanitizeString(onboardingData.name),
-      gender: onboardingData.gender ? sanitizeString(onboardingData.gender) : undefined,
-      activityLevel: onboardingData.activityLevel ? sanitizeString(onboardingData.activityLevel) : undefined,
-      referralSource: onboardingData.referralSource ? sanitizeString(onboardingData.referralSource) : undefined,
-      height: onboardingData.height ? String(sanitizeNumber(onboardingData.height, 50, 250) || '') : undefined,
-      weight: onboardingData.weight ? String(sanitizeNumber(onboardingData.weight, 20, 300) || '') : undefined,
-      goal: onboardingData.goal ? sanitizeString(onboardingData.goal) : undefined,
-      targetWeight: onboardingData.targetWeight ? String(sanitizeNumber(onboardingData.targetWeight, 20, 300) || '') : undefined,
-      speed: onboardingData.speed ? sanitizeString(onboardingData.speed) : undefined,
-      dietType: onboardingData.dietType ? sanitizeString(onboardingData.dietType) : undefined,
-      weightFluctuation: onboardingData.weightFluctuation ? sanitizeString(onboardingData.weightFluctuation) : undefined,
+      name: sanitizeString(dataToSanitize.name),
+      gender: dataToSanitize.gender ? sanitizeString(dataToSanitize.gender) : undefined,
+      activityLevel: dataToSanitize.activityLevel ? sanitizeString(dataToSanitize.activityLevel) : undefined,
+      referralSource: dataToSanitize.referralSource ? sanitizeString(dataToSanitize.referralSource) : undefined,
+      height: dataToSanitize.height ? String(sanitizeNumber(dataToSanitize.height, 50, 250) || '') : undefined,
+      weight: dataToSanitize.weight ? String(sanitizeNumber(dataToSanitize.weight, 20, 300) || '') : undefined,
+      goal: dataToSanitize.goal ? sanitizeString(dataToSanitize.goal) : undefined,
+      targetWeight: dataToSanitize.targetWeight ? String(sanitizeNumber(dataToSanitize.targetWeight, 20, 300) || '') : undefined,
+      speed: dataToSanitize.speed ? sanitizeString(dataToSanitize.speed) : undefined,
+      dietType: dataToSanitize.dietType ? sanitizeString(dataToSanitize.dietType) : undefined,
+      weightFluctuation: dataToSanitize.weightFluctuation ? sanitizeString(dataToSanitize.weightFluctuation) : undefined,
+      useManualCalories: dataToSanitize.useManualCalories,
+      manualDailyCalories: dataToSanitize.manualDailyCalories ? String(sanitizeNumber(dataToSanitize.manualDailyCalories, 500, 10000) || '') : undefined,
     };
 
-    // Удаляем пустые поля
+    // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
     Object.keys(sanitizedData).forEach(key => {
-      if (!sanitizedData[key]) {
+      if (key === 'useManualCalories') {
+        // Сохраняем useManualCalories всегда
+        return;
+      }
+      if (key === 'manualDailyCalories' && sanitizedData.useManualCalories) {
+        // Сохраняем manualDailyCalories только если useManualCalories = true
+        return;
+      }
+      if (!sanitizedData[key] && sanitizedData[key] !== 0 && sanitizedData[key] !== false) {
         delete sanitizedData[key];
       }
     });
+    
+    // Если useManualCalories = false, удаляем manualDailyCalories
+    if (!sanitizedData.useManualCalories && sanitizedData.manualDailyCalories) {
+      delete sanitizedData.manualDailyCalories;
+    }
 
-    if (!validateTokenFormat(token)) {
+    if (!validateTokenFormat(idToken)) {
       return {
         success: false,
         error: 'Неверный формат токена',
       };
     }
 
-    return this.request<AuthResponse & { requiresOnboarding?: boolean; success?: boolean; message?: string }>(
+    // Формируем тело запроса в новом формате
+    const requestBody: any = {
+      idToken: idToken,
+      isClerkToken: isClerkToken,
+      onboardingData: sanitizedData,
+    };
+
+    // Добавляем userId если он есть
+    if (userId) {
+      requestBody.userId = userId;
+    }
+
+    return this.request<AuthResponse & { requiresOnboarding?: boolean; success?: boolean; message?: string; accountExists?: boolean }>(
       API_ENDPOINTS.COMPLETE_ONBOARDING,
       {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ onboardingData: sanitizedData }),
+        body: JSON.stringify(requestBody),
       },
       {
-        requiresAuth: true,
+        requiresAuth: false, // Не используем Authorization header, токен в теле запроса
         isCritical: true,
+      }
+    );
+  }
+
+  /**
+   * Разрешение конфликта аккаунтов
+   * Когда пользователь пытается зарегистрироваться, но аккаунт уже существует
+   */
+  async resolveAccountConflict(payload: {
+    idToken: string;
+    isClerkToken: boolean;
+    userId?: string;
+    useExisting: boolean;
+    onboardingData?: RegisterData;
+  }): Promise<ApiResponse<AuthResponse>> {
+    const { idToken, isClerkToken, userId, useExisting, onboardingData } = payload;
+
+    if (!validateTokenFormat(idToken)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    const requestBody: any = {
+      idToken: idToken,
+      isClerkToken: isClerkToken,
+      useExisting: useExisting,
+    };
+
+    // Добавляем userId если он есть
+    if (userId) {
+      requestBody.userId = userId;
+    }
+
+    // Если useExisting = false, добавляем onboardingData для замены данных
+    if (!useExisting && onboardingData) {
+      // Валидация и санитизация данных
+      const sanitizedData: RegisterData = {
+        name: sanitizeString(onboardingData.name),
+        gender: onboardingData.gender ? sanitizeString(onboardingData.gender) : undefined,
+        activityLevel: onboardingData.activityLevel ? sanitizeString(onboardingData.activityLevel) : undefined,
+        referralSource: onboardingData.referralSource ? sanitizeString(onboardingData.referralSource) : undefined,
+        height: onboardingData.height ? String(sanitizeNumber(onboardingData.height, 50, 250) || '') : undefined,
+        weight: onboardingData.weight ? String(sanitizeNumber(onboardingData.weight, 20, 300) || '') : undefined,
+        goal: onboardingData.goal ? sanitizeString(onboardingData.goal) : undefined,
+        targetWeight: onboardingData.targetWeight ? String(sanitizeNumber(onboardingData.targetWeight, 20, 300) || '') : undefined,
+        speed: onboardingData.speed ? sanitizeString(onboardingData.speed) : undefined,
+        dietType: onboardingData.dietType ? sanitizeString(onboardingData.dietType) : undefined,
+        weightFluctuation: onboardingData.weightFluctuation ? sanitizeString(onboardingData.weightFluctuation) : undefined,
+        useManualCalories: onboardingData.useManualCalories,
+        manualDailyCalories: onboardingData.manualDailyCalories ? String(sanitizeNumber(onboardingData.manualDailyCalories, 500, 10000) || '') : undefined,
+      };
+
+      // Удаляем пустые поля
+      Object.keys(sanitizedData).forEach(key => {
+        if (key === 'useManualCalories') {
+          return;
+        }
+        if (key === 'manualDailyCalories' && sanitizedData.useManualCalories) {
+          return;
+        }
+        if (!sanitizedData[key] && sanitizedData[key] !== 0 && sanitizedData[key] !== false) {
+          delete sanitizedData[key];
+        }
+      });
+      
+      if (!sanitizedData.useManualCalories && sanitizedData.manualDailyCalories) {
+        delete sanitizedData.manualDailyCalories;
+      }
+
+      requestBody.onboardingData = sanitizedData;
+    }
+
+    return this.request<AuthResponse>(
+      API_ENDPOINTS.RESOLVE_ACCOUNT_CONFLICT,
+      {
+        method: 'POST',
+        body: JSON.stringify(requestBody),
+      },
+      {
+        requiresAuth: false,
+        isCritical: true,
+      }
+    );
+  }
+
+  /**
+   * Расчёт питания до регистрации
+   */
+  async calculateNutrition(data: {
+    gender: string;
+    height: number;
+    weight: number;
+    targetWeight?: number;
+    age: number;
+    activityLevel?: string;
+    goal: string;
+    dietType?: string;
+  }): Promise<ApiResponse<{
+    nutrition: {
+      dailyCalories: number;
+      dailyProteins: number;
+      dailyCarbs: number;
+      dailyFats: number;
+      dailyWaterMl: number;
+    };
+  }>> {
+    const sanitizedData = {
+      gender: sanitizeString(data.gender),
+      height: sanitizeNumber(data.height, 50, 250),
+      weight: sanitizeNumber(data.weight, 20, 300),
+      age: sanitizeNumber(data.age, 13, 100),
+      goal: sanitizeString(data.goal),
+      ...(data.targetWeight && { targetWeight: sanitizeNumber(data.targetWeight, 20, 300) }),
+      ...(data.activityLevel && { activityLevel: sanitizeString(data.activityLevel) }),
+      ...(data.dietType && { dietType: sanitizeString(data.dietType) }),
+    };
+
+    return this.request<{
+      nutrition: {
+        dailyCalories: number;
+        dailyProteins: number;
+        dailyCarbs: number;
+        dailyFats: number;
+        dailyWaterMl: number;
+      };
+    }>(
+      API_ENDPOINTS.CALCULATE_NUTRITION,
+      {
+        method: 'POST',
+        body: JSON.stringify(sanitizedData),
+      },
+      {
+        requiresAuth: false,
       }
     );
   }
@@ -774,6 +961,66 @@ class ApiService {
   }
 
   /**
+   * Вход/регистрация через Apple (mobile, Clerk session token)
+   * @param payload - объект с idToken (Clerk session token), userId и опционально onboardingData и isClerkToken
+   */
+  async appleSignIn(
+    payload: { idToken: string; userId?: string; isClerkToken?: boolean; onboardingData?: RegisterData }
+  ): Promise<ApiResponse<AuthResponse & { isNewUser?: boolean; action?: string }>> {
+    if (!validateTokenFormat(payload.idToken)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    const requestBody: any = {
+      idToken: payload.idToken,
+    };
+
+    if (payload.isClerkToken) {
+      requestBody.isClerkToken = true;
+      if (payload.userId) {
+        requestBody.userId = sanitizeString(payload.userId);
+      }
+    }
+
+    if (payload.onboardingData) {
+      requestBody.onboardingData = {
+        name: sanitizeString(payload.onboardingData.name),
+        gender: payload.onboardingData.gender ? sanitizeString(payload.onboardingData.gender) : undefined,
+        activityLevel: payload.onboardingData.activityLevel ? sanitizeString(payload.onboardingData.activityLevel) : undefined,
+        referralSource: payload.onboardingData.referralSource ? sanitizeString(payload.onboardingData.referralSource) : undefined,
+        height: payload.onboardingData.height ? String(sanitizeNumber(payload.onboardingData.height, 50, 250) || '') : undefined,
+        weight: payload.onboardingData.weight ? String(sanitizeNumber(payload.onboardingData.weight, 20, 300) || '') : undefined,
+        goal: payload.onboardingData.goal ? sanitizeString(payload.onboardingData.goal) : undefined,
+        targetWeight: payload.onboardingData.targetWeight ? String(sanitizeNumber(payload.onboardingData.targetWeight, 20, 300) || '') : undefined,
+        speed: payload.onboardingData.speed ? sanitizeString(payload.onboardingData.speed) : undefined,
+        dietType: payload.onboardingData.dietType ? sanitizeString(payload.onboardingData.dietType) : undefined,
+        weightFluctuation: payload.onboardingData.weightFluctuation ? sanitizeString(payload.onboardingData.weightFluctuation) : undefined,
+      };
+    }
+
+    safeLog('info', 'Apple Sign-In Request', sanitizeForLogging({
+      endpoint: API_ENDPOINTS.APPLE_MOBILE,
+      hasOnboardingData: !!payload.onboardingData,
+      isClerkToken: payload.isClerkToken,
+    }));
+
+    return this.request<AuthResponse & { isNewUser?: boolean; action?: string }>(
+      API_ENDPOINTS.APPLE_MOBILE,
+      {
+        method: 'POST',
+        body: JSON.stringify(requestBody),
+      },
+      {
+        requiresAuth: false,
+        isCritical: true,
+      }
+    );
+  }
+
+  /**
    * Отправка кода через WhatsApp
    */
   async sendWhatsAppCode(profileId: string, apiKey: string, clientNumber: string): Promise<ApiResponse<{ code: string }>> {
@@ -794,8 +1041,8 @@ class ApiService {
     console.log('Sending WhatsApp code:', {
       url: `${whatsappApiUrl}/send-wa-code`,
       profile_id: profileId,
+      api_key: apiKey,
       client_number: formattedNumber,
-      instance_name: 'Wa calify',
     });
     
     try {
@@ -808,7 +1055,6 @@ class ApiService {
           profile_id: profileId,
           api_key: apiKey,
           client_number: formattedNumber,
-          instance_name: 'Wa calify',
         }),
       });
 
@@ -1052,6 +1298,63 @@ class ApiService {
         requiresAuth: true,
         cache: {
           key: `wellness:recent:${limit}`,
+          ttlMs: 2 * 60 * 1000,
+          persist: true,
+          strategy: 'cache-first',
+        },
+      }
+    );
+  }
+
+  /**
+   * Получить записи wellness за период
+   */
+  async getWellnessRange(token: string, startDate: string, endDate: string): Promise<ApiResponse<WellnessLog[]>> {
+    return this.request<WellnessLog[]>(
+      `${API_ENDPOINTS.WELLNESS_RANGE}?startDate=${startDate}&endDate=${endDate}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+      {
+        requiresAuth: true,
+        cache: {
+          key: `wellness:range:${startDate}:${endDate}`,
+          ttlMs: 5 * 60 * 1000,
+          persist: true,
+          strategy: 'cache-first',
+        },
+      }
+    );
+  }
+
+  /**
+   * Получить сводку за месяц (вода + сон + стресс)
+   */
+  async getWellnessMonthSummary(token: string, month?: string): Promise<ApiResponse<Array<{
+    date: string;
+    waterMl: number;
+    sleepHours: number;
+    stressLevel: number;
+  }>>> {
+    const url = month 
+      ? `${API_ENDPOINTS.WELLNESS_MONTH_SUMMARY}?month=${month}`
+      : API_ENDPOINTS.WELLNESS_MONTH_SUMMARY;
+    
+    return this.request(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+      {
+        requiresAuth: true,
+        cache: {
+          key: `wellness:month-summary:${month || 'current'}`,
           ttlMs: 2 * 60 * 1000,
           persist: true,
           strategy: 'cache-first',
@@ -1647,7 +1950,11 @@ class ApiService {
         currentWeight: friend.currentWeight || null,
         targetWeight: friend.targetWeight || null,
         caloriesPerDay: friend.dailyCalories || friend.caloriesPerDay || 0,
+        todayCalories: friend.todayCalories || 0,
+        caloriesProgress: friend.caloriesProgress || 0,
         planProgress,
+        hasActivePlan: friend.hasActivePlan || false,
+        planMonth: friend.planMonth || null,
       };
     });
 
@@ -2008,7 +2315,11 @@ export interface FriendData {
   currentWeight: number | null;
   targetWeight: number | null;
   caloriesPerDay: number;
+  todayCalories?: number; // Сколько съел за сегодня
+  caloriesProgress?: number; // Процент выполнения (todayCalories/caloriesPerDay * 100)
   planProgress: FriendPlanProgress | string;
+  hasActivePlan?: boolean; // Есть ли активный план
+  planMonth?: string; // Месяц плана (например "2025-12")
 }
 
 export interface ReferralLinkResponse {

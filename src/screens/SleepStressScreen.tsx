@@ -156,6 +156,12 @@ const SleepStressScreen = ({ navigation, route }: any) => {
       if (result.success) {
         const recommendations = getRecommendations();
         
+        // Вызываем callback для обновления графиков, если он передан
+        const onRefresh = route?.params?.onRefresh;
+        if (onRefresh) {
+          onRefresh();
+        }
+        
         Alert.alert(
           'Данные сохранены! ✓',
           recommendations.length > 0 

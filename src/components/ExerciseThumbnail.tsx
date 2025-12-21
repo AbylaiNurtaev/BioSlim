@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, StyleSheet, ActivityIndicator, Text } from 'react-native';
+import { View, StyleSheet, ActivityIndicator, Text, Platform } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
 import { API_URL } from '../config/api';
 import { COLORS } from '../constants/colors';
@@ -35,6 +35,20 @@ const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
           }
     return video.startsWith('http') ? video : `${API_URL}${video}`;
   }, [video]);
+  
+  // Таймаут для загрузки видео превью
+  React.useEffect(() => {
+    if (!videoUri) return;
+    
+    const timeout = setTimeout(() => {
+      if (!isVideoReady && !hasError) {
+        console.log('Thumbnail video load timeout, showing fallback');
+        setHasError(true);
+      }
+    }, 5000); // 5 секунд таймаут
+    
+    return () => clearTimeout(timeout);
+  }, [videoUri, isVideoReady, hasError]);
 
   const renderFallback = () => {
     if (fallbackNumber === undefined) {
@@ -69,9 +83,39 @@ const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
           setHasError(false);
           setIsVideoReady(false);
         }}
-        onReadyForDisplay={() => setIsVideoReady(true)}
+        onLoad={() => {
+          // На Android пробуем показать видео после загрузки
+          if (Platform.OS === 'android') {
+            setTimeout(() => {
+              setIsVideoReady(true);
+            }, 100);
+          }
+        }}
+        onReadyForDisplay={() => {
+          setIsVideoReady(true);
+        }}
+        onPlaybackStatusUpdate={(status) => {
+          // Обрабатываем ошибки воспроизведения для превью
+          if (!status.isLoaded && 'error' in status && status.error) {
+            const errorMessage = String(status.error);
+            console.error('Exercise thumbnail playback status error:', errorMessage);
+            // На Android эмуляторе показываем fallback при ошибке декодера
+            if (Platform.OS === 'android' && (errorMessage.includes('Decoder') || errorMessage.includes('goldfish'))) {
+              // На эмуляторе не можем показать превью, используем fallback
+              setHasError(true);
+            } else {
+              // На реальных устройствах тоже показываем fallback при ошибке
+              setHasError(true);
+            }
+          } else if (status.isLoaded) {
+            // Видео успешно загружено
+            setIsVideoReady(true);
+          }
+        }}
         onError={(error) => {
-          console.error('Exercise thumbnail video error:', error);
+          const errorMessage = String(error);
+          console.error('Exercise thumbnail video error:', errorMessage);
+          // При любой ошибке показываем fallback
           setHasError(true);
         }}
       />

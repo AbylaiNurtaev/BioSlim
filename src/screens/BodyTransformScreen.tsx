@@ -352,7 +352,11 @@ const BodyTransformScreen = ({ navigation, route }: BodyTransformScreenProps) =>
           ) : (
             <View style={styles.uploadButtons}>
               <TouchableOpacity style={styles.uploadButton} onPress={pickImage} disabled={isLoading || isGenerating}>
-                <Text style={styles.uploadIcon}>📷</Text>
+                <Image 
+                  source={require('../../assets/icons/galleryIcon.png')} 
+                  style={styles.uploadIconImage}
+                  resizeMode="contain"
+                />
                 <Text style={styles.uploadText}>{t('bodyTransform.uploadFromGallery')}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.uploadButton} onPress={takePhoto} disabled={isLoading || isGenerating}>
@@ -542,6 +546,11 @@ const styles = StyleSheet.create({
       fontSize: 48,
       marginBottom: 12,
     },
+    uploadIconImage: {
+      width: 48,
+      height: 48,
+      marginBottom: 12,
+    },
     uploadText: {
       fontSize: 14,
       fontWeight: '600',
@@ -601,14 +610,42 @@ const styles = StyleSheet.create({
       width: '100%',
       borderRadius: 20,
       overflow: 'hidden',
-      shadowColor: '#EB6C3E',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: 0.25,
-      shadowRadius: 16,
-      elevation: 8,
+      ...Platform.select({
+        ios: {
+          shadowColor: '#EB6C3E',
+          shadowOffset: { width: 0, height: 8 },
+          shadowOpacity: 0.25,
+          shadowRadius: 16,
+        },
+        android: {
+          elevation: 8,
+        },
+        web: {
+          shadowColor: '#EB6C3E',
+          shadowOffset: { width: 0, height: 8 },
+          shadowOpacity: 0.25,
+          shadowRadius: 16,
+        },
+      }),
     },
     transformButtonDisabled: {
-      shadowOpacity: 0.1,
+      ...Platform.select({
+        ios: {
+          shadowColor: 'transparent',
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0,
+          shadowRadius: 0,
+        },
+        android: {
+          elevation: 0,
+        },
+        web: {
+          shadowColor: 'transparent',
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0,
+          shadowRadius: 0,
+        },
+      }),
     },
     transformButtonGradient: {
       paddingVertical: 20,

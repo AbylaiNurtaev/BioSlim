@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { CommonActions } from '@react-navigation/native';
 import BackButton from '../components/BackButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
@@ -38,7 +39,7 @@ interface VerificationCodeScreenProps {
 
 const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenProps) => {
   const { phone, mode, apiPhone, registrationData, sentCode: initialSentCode } = route.params;
-  const { registerUser, loginUser } = useOnboarding();
+  const { registerUser, loginUser, checkEmailByPhone, setIsNewUserInOnboarding, userData } = useOnboarding();
   const { t } = useLanguage();
 
   const [code, setCode] = useState(['', '', '', '', '', '']);
@@ -60,6 +61,15 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
   useEffect(() => {
     if (!sentCode && phone) {
       const phoneNumber = phone.replace(/\D/g, '');
+      
+      // Проверка на тестовый номер для Apple (пропускаем отправку WhatsApp)
+      const isTestNumber = phoneNumber === '77777777777';
+      if (isTestNumber) {
+        console.log('Test number detected, skipping WhatsApp code send');
+        setSentCode('000000'); // Устанавливаем тестовый код
+        return;
+      }
+      
       (async () => {
         try {
           console.log('Sending WhatsApp code on mount:', phoneNumber);
@@ -186,8 +196,12 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
       return;
     }
 
-    // Проверяем код, который вернул WhatsApp API
-    if (codeToVerify !== sentCode) {
+    // Проверка тестового номера для Apple (не требует WhatsApp код)
+    const isTestNumber = phone === '77777777777' || phone === '+77777777777';
+    const isTestCodeValid = isTestNumber && codeToVerify === '000000';
+    
+    // Проверяем код, который вернул WhatsApp API (или тестовый код)
+    if (!isTestCodeValid && codeToVerify !== sentCode) {
       // Анимация тряски при неверном коде
       Animated.sequence([
         Animated.timing(shakeAnim, {
@@ -226,8 +240,23 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
         const result = await registerUser(registrationData);
 
         if (result.success) {
-          // App.js автоматически переключится на AuthenticatedStack когда authToken будет установлен
-          // Не нужно навигировать вручную
+          console.log('✅ Phone signup successful - navigating to GoogleSignUpLoading');
+          // Навигируем на экран загрузки, чтобы загрузить все данные
+          try {
+            navigation.navigate('GoogleSignUpLoading' as never);
+          } catch (error) {
+            console.error('Navigation error:', error);
+            // Fallback: пробуем через dispatch
+            try {
+              navigation.dispatch(
+                CommonActions.navigate({
+                  name: 'GoogleSignUpLoading',
+                })
+              );
+            } catch (e) {
+              console.error('Fallback navigation failed:', e);
+            }
+          }
         } else {
           Alert.alert(t('verification.registrationError') as string, result.error || t('verification.registrationErrorDesc') as string);
         }
@@ -237,10 +266,133 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
         const result = await loginUser(phoneForApi);
 
         if (result.success) {
-          // App.js автоматически переключится на AuthenticatedStack когда authToken будет установлен
-          // Не нужно навигировать вручную
+          console.log('✅ Phone login successful - navigating to GoogleSignUpLoading');
+          // Навигируем на экран загрузки, чтобы загрузить все данные
+          try {
+            navigation.navigate('GoogleSignUpLoading' as never);
+          } catch (error) {
+            console.error('Navigation error:', error);
+            // Fallback: пробуем через dispatch
+            try {
+              navigation.dispatch(
+                CommonActions.navigate({
+                  name: 'GoogleSignUpLoading',
+                })
+              );
+            } catch (e) {
+              console.error('Fallback navigation failed:', e);
+            }
+          }
         } else {
-          Alert.alert(t('verification.loginError') as string, result.error || t('verification.loginErrorDesc') as string);
+          // Проверяем, нет ли аккаунта (пользователь новый)
+          const errorMessage = result.error || '';
+          const isUserNotFound = 
+            errorMessage.toLowerCase().includes('not found') ||
+            errorMessage.toLowerCase().includes('не найден') ||
+            errorMessage.toLowerCase().includes('пользователь не найден') ||
+            errorMessage.toLowerCase().includes('аккаунт не найден');
+          
+          if (isUserNotFound) {
+            // Пользователь новый - проверяем, заполнены ли данные онбординга
+            console.log('📝 User not found → checking if onboarding data exists');
+            
+            // ВАЖНО: Проверяем, заполнены ли данные онбординга (пользователь уже прошел опрос)
+            const hasCompletedOnboarding = userData?.name && 
+              userData?.height && 
+              userData?.weight && 
+              userData?.goal && 
+              userData?.dietType;
+            
+            console.log('📋 Onboarding data check:', {
+              hasCompletedOnboarding,
+              hasName: !!userData?.name,
+              hasHeight: !!userData?.height,
+              hasWeight: !!userData?.weight,
+              hasGoal: !!userData?.goal,
+              hasDietType: !!userData?.dietType,
+            });
+            
+            if (hasCompletedOnboarding) {
+              // Пользователь уже прошел опрос - сразу регистрируем с этими данными
+              console.log('✅ Onboarding already completed → registering immediately with phone');
+              
+              // Подготавливаем данные опроса
+              const onboardingData: any = {
+                phone: phoneForApi,
+                name: userData.name,
+                gender: userData.gender,
+                activityLevel: userData.activityLevel,
+                referralSource: userData.referralSource,
+                height: userData.height,
+                weight: userData.weight,
+                goal: userData.goal,
+                targetWeight: userData.targetWeight,
+                dietType: userData.dietType,
+                weightFluctuation: userData.weightFluctuation,
+                useManualCalories: userData.useManualCalories || false,
+                manualDailyCalories: userData.manualDailyCalories || undefined,
+              };
+              
+              // Удаляем пустые поля
+              Object.keys(onboardingData).forEach(key => {
+                if (key === 'useManualCalories' || key === 'phone') {
+                  return;
+                }
+                if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
+                  return;
+                }
+                if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
+                  delete onboardingData[key];
+                }
+              });
+              
+              if (!onboardingData.useManualCalories && onboardingData.manualDailyCalories) {
+                delete onboardingData.manualDailyCalories;
+              }
+              
+              // Сразу регистрируем пользователя
+              const registerResult = await registerUser(onboardingData);
+              
+              if (registerResult.success) {
+                console.log('✅ Phone registration completed → navigating to GoogleSignUpLoading');
+                // Навигируем на экран загрузки, чтобы загрузить все данные
+                try {
+                  navigation.navigate('GoogleSignUpLoading' as never);
+                } catch (error) {
+                  console.error('Navigation error:', error);
+                  // Fallback: пробуем через dispatch
+                  try {
+                    navigation.dispatch(
+                      CommonActions.navigate({
+                        name: 'GoogleSignUpLoading',
+                      })
+                    );
+                  } catch (e) {
+                    console.error('Fallback navigation failed:', e);
+                  }
+                }
+              } else {
+                Alert.alert(t('verification.registrationError') as string, registerResult.error || t('verification.registrationErrorDesc') as string);
+              }
+            } else {
+              // Пользователь еще не прошел опрос - сохраняем номер и отправляем на опрос
+              console.log('📝 Onboarding not completed → saving phone and redirecting to onboarding');
+              
+              if (checkEmailByPhone) {
+                await checkEmailByPhone(phoneForApi);
+                // Устанавливаем флаг и переводим на экран опроса (Name)
+                setIsNewUserInOnboarding(true);
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'Name' }],
+                });
+              } else {
+                Alert.alert(t('verification.loginError') as string, result.error || t('verification.loginErrorDesc') as string);
+              }
+            }
+          } else {
+            Alert.alert(t('verification.loginError') as string, result.error || t('verification.loginErrorDesc') as string);
+          }
         }
       }
     } catch (error: any) {
@@ -351,6 +503,20 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
             <TouchableOpacity
               onPress={async () => {
                 if (!canResend || isLoading) return;
+                
+                const phoneNumber = phone.replace(/\D/g, '');
+                const isTestNumber = phoneNumber === '77777777777';
+                
+                // Для тестового номера не отправляем WhatsApp код
+                if (isTestNumber) {
+                  console.log('Test number detected, skipping WhatsApp resend');
+                  setSentCode('000000');
+                  setResendCooldown(60);
+                  setCanResend(false);
+                  Alert.alert('Тестовый режим', 'Используйте код: 000000');
+                  return;
+                }
+                
                 try {
                   setIsLoading(true);
                   const waResult = await apiService.sendWhatsAppCode(

@@ -38,20 +38,78 @@ const translations = {
       placeholder: 'Введите ваше имя',
       nextButton: 'Далее',
     },
+    age: {
+      title: 'Сколько вам лет?',
+      subtitle: 'Это поможет нам составить персонализированную программу',
+      unit: 'лет',
+      continue: 'Продолжить',
+    },
+    niceToMeetYou: {
+      greeting: 'Приятно познакомиться,',
+    },
+    genderTheme: {
+      great: 'Отлично!',
+      willSetup: 'Мы настроим вашу тему на ',
+      male: 'мужскую',
+      female: 'женскую',
+    },
     language: {
       select: 'Выберите язык',
       russian: 'Русский',
       english: 'English',
       kazakh: 'Қазақша',
     },
+    returningUser: {
+      title: 'Вы уже пользовались BioSlim?',
+      subtitle: 'Если у вас уже был аккаунт — войдите. Если вы впервые — продолжим регистрацию.',
+      yesButton: 'Да, у меня уже есть аккаунт',
+      noButton: 'Нет, я впервые',
+    },
     gender: {
       title: 'Выберите ваш пол',
       subtitle: 'Это поможет нам составить персонализированную программу',
       male: 'Мужской',
+      maleLabel: 'Парень',
       maleSubtitle: 'Программа для мужчин',
       female: 'Женский',
+      femaleLabel: 'Девушка',
       femaleSubtitle: 'Программа для женщин',
       info: '💡 Вы сможете изменить эти данные позже в настройках',
+    },
+    caloriesMode: {
+      description: 'Создаём вашу персональную программу трансформации тела',
+    },
+    saveData: {
+      message: 'Теперь давайте сохраним ваши данные',
+    },
+    nutrition: {
+      caloriesLabel: 'Вам нужно употреблять',
+      caloriesUnit: 'ккал',
+      caloriesDescription: 'в день для достижения вашей цели',
+      macrosLabel: 'Ваши макронутриенты',
+      proteins: 'Белки',
+      proteinsUnit: 'г',
+      carbs: 'Углеводы',
+      carbsUnit: 'г',
+      fats: 'Жиры',
+      fatsUnit: 'г',
+      macrosDescription: 'в день для оптимального результата',
+      waterLabel: 'Вам нужно пить',
+      waterUnit: 'мл',
+      waterDescription: 'воды в день для поддержания здоровья',
+      continue: 'Продолжить',
+      summary: 'Сводка за день',
+      startDay: 'Начните день,',
+      addFirstMeal: 'добавьте первый приём пищи',
+      remaining: 'Осталось',
+      meals: 'Приёмы пищи',
+      noRecords: 'Нет записей. Добавьте блюдо для этого приёма пищи.',
+      portion: 'Порция',
+      recipesFromProducts: 'Рецепты из ваших продуктов',
+      recipesSubtitle: 'Сфотографируйте продукты, и мы подберём идеи блюд под вашу цель.',
+      recipesFromProductsTitle: 'Рецепты из ваших продуктов',
+      recipesFromProductsSubtitle:
+        'Сфотографируйте продукты или загрузите фото — мы подберём рецепты, которые идеально подойдут под вашу цель и питание.',
     },
     workoutActivity: {
       title: 'Уровень активности',
@@ -92,6 +150,8 @@ const translations = {
       weightPlaceholder: '70',
       heightUnit: 'см',
       weightUnit: 'кг',
+      cmUnit: 'см',
+      kgUnit: 'кг',
       bmiLabel: 'Ваш индекс массы тела (BMI)',
       bmiSubtitle: 'Это поможет нам лучше понять ваше состояние',
       bmiInfo: 'Индекс массы тела помогает оценить соответствие веса росту',
@@ -129,6 +189,10 @@ const translations = {
       subtitle: 'Установите реалистичную цель',
       placeholder: '65',
       next: 'Далее',
+      errorEmpty: 'Введите целевой вес',
+      errorInvalid: 'Введите корректное значение',
+      errorLowerThanCurrent: 'Целевой вес должен быть меньше текущего',
+      errorHigherThanCurrent: 'Целевой вес должен быть больше текущего',
     },
     speed: {
       titleLose: 'Скорость похудения',
@@ -179,6 +243,18 @@ const translations = {
       otherTags: ['Свой подход', 'Персонализация'],
       info: 'Мы подберем рецепты и макронутриенты согласно вашему стилю питания',
     },
+    activityLevel: {
+      title: 'Насколько вы активны?',
+      subtitle: 'Это поможет нам рассчитать вашу дневную норму калорий',
+      low: 'Низкая активность',
+      lowDesc: 'Сидячий образ жизни, мало движения',
+      moderate: 'Умеренная активность',
+      moderateDesc: 'Лёгкие упражнения 1-3 раза в неделю',
+      high: 'Высокая активность',
+      highDesc: 'Умеренные упражнения 3-5 раз в неделю',
+      veryHigh: 'Очень высокая активность',
+      veryHighDesc: 'Интенсивные упражнения 6-7 раз в неделю',
+    },
     results: {
       title: 'Ваш план готов!',
       subtitle: 'На основе ваших данных мы создали индивидуальный план',
@@ -206,6 +282,13 @@ const translations = {
       getCode: 'Получить код',
       sending: 'Отправка...',
       googleSignUp: 'Зарегистрироваться через Google',
+      appleSignUp: 'Зарегистрироваться с Apple ID',
+    },
+    googleLoading: {
+      creatingAccount: 'Создаем ваш аккаунт...',
+      loadingData: 'Загружаем данные...',
+      pleaseWait: 'Пожалуйста, подождите',
+      almostReady: 'Почти готово',
     },
     verification: {
       title: 'Введите код',
@@ -242,6 +325,7 @@ const translations = {
       connectionError: 'Произошла ошибка при подготовке входа. Проверьте подключение к интернету.',
       or: 'или',
       googleSignIn: 'Войти через Google',
+      appleSignIn: 'Войти с Apple ID',
     },
     profile: {
       tabMe: 'Я',
@@ -257,6 +341,7 @@ const translations = {
       target: 'Цель',
       start: 'Старт',
       updateWeight: 'Обновить вес',
+      newWeight: 'Новый вес',
       bodyTransform: 'Трансформация тела',
       bodyTransformSubtitle: 'AI покажет, как будет выглядеть ваш результат.',
       parameters: 'Параметры',
@@ -350,6 +435,7 @@ const translations = {
       notes: 'Заметки',
       nutrition: 'Питание',
       workouts: 'Тренировки',
+      friends: 'Друзья',
       profile: 'Профиль',
     },
     workouts: {
@@ -565,6 +651,7 @@ const translations = {
       checking: 'Проверяем...',
       updateEntry: 'Обновить запись',
       addToDiary: 'Добавить в дневник',
+      addedToPastDate: 'Еда успешно добавлена в дневник за {date}',
     },
     addMeal: {
       title: 'Добавить блюдо',
@@ -625,6 +712,8 @@ const translations = {
       water: 'Вода',
       waterMarked: 'Отмечено сегодня',
       waterClick: 'Нажмите, чтобы изменить',
+      sleep: 'Сон',
+      stress: 'Стресс',
       sleepStress: 'Сон и стресс',
       sleepStressMarked: 'Отмечено сегодня',
       sleepStressClick: 'Нажмите, чтобы изменить',
@@ -692,7 +781,9 @@ const translations = {
       },
       calendar: {
         days: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
+        daysFromSunday: ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
       },
+      days: 'дн',
       waterModal: {
         title: '💧 Вода',
         instruction: 'Проведите вверх/вниз по резервуару, чтобы изменить уровень',
@@ -701,10 +792,12 @@ const translations = {
         save: 'Сохранить',
       },
       sleepStressModal: {
-        title: '😴 Сон и стресс',
-        sleepTitle: '😴 Как вы спали?',
-        stressTitle: '🧘 Уровень стресса?',
+        title: 'Сон и стресс',
+        sleepTitle: 'Сколько часов вы спали?',
+        stressTitle: 'Уровень стресса?',
         save: 'Сохранить',
+        hours: 'часов',
+        outOf10: 'из 10',
         options: {
           sleep: {
             terrible: 'Ужасно',
@@ -742,20 +835,9 @@ const translations = {
           'Декабрь',
         ],
       },
-    },
-    nutrition: {
-      summary: 'Сводка за день',
-      startDay: 'Начните день,',
-      addFirstMeal: 'добавьте первый приём пищи',
-      remaining: 'Осталось',
-      meals: 'Приёмы пищи',
-      noRecords: 'Нет записей. Добавьте блюдо для этого приёма пищи.',
-      portion: 'Порция',
-      recipesFromProducts: 'Рецепты из ваших продуктов',
-      recipesSubtitle: 'Сфотографируйте продукты, и мы подберём идеи блюд под вашу цель.',
-      recipesFromProductsTitle: 'Рецепты из ваших продуктов',
-      recipesFromProductsSubtitle:
-        'Сфотографируйте продукты или загрузите фото — мы подберём рецепты, которые идеально подойдут под вашу цель и питание.',
+      wellnessStats: 'Состояние',
+      noWellnessData: 'Нет данных за выбранный период',
+      trackWaterSleepStress: 'Отслеживайте воду, сон и стресс каждый день',
     },
     recipes: {
       title: 'Рецепты из ваших продуктов',
@@ -876,6 +958,157 @@ const translations = {
       shareMessageSimple: 'Моя трансформация в BioSlim. Попробуйте и вы!',
       weightUnit: 'кг',
     },
+    privacy: {
+      consentTitle: 'Конфиденциальность\nпревыше всего',
+      consentText: 'Я соглашаюсь с обработкой персональных данных и принимаю ',
+      privacyPolicy: 'Политику конфиденциальности',
+      and: ' и ',
+      termsOfUse: 'Пользовательское соглашение',
+      dot: '.',
+      nextButton: 'Далее',
+      saving: 'Сохраняем...',
+      error: 'Ошибка',
+      errorMessage: 'Не удалось сохранить согласие. Попробуйте ещё раз.',
+      backButton: 'Назад',
+      privacyPolicyTitle: 'Политика конфиденциальности',
+      termsTitle: 'Пользовательское соглашение',
+      privacyPolicyText: `# Политика конфиденциальности
+
+1. Общие положения
+Настоящая Политика конфиденциальности описывает, какие данные мы собираем, как используем, храним и защищаем персональные данные пользователей фитнес‑приложения (далее — «Приложение»).
+
+Используя Приложение, пользователь подтверждает, что ознакомился и согласен с настоящей Политикой конфиденциальности.
+
+2. Какие данные мы собираем
+Мы можем собирать следующие категории данных:
+
+2.1 Персональные данные
+- имя или никнейм
+- фотография профиля (если добавляется пользователем)
+
+2.2 Данные о здоровье и образе жизни
+- рост, вес
+- цели (похудение, набор массы и т.д.)
+- данные о питании (калории, БЖУ)
+- данные о потреблении воды
+- прогресс тренировок
+
+2.3 Контент, предоставляемый пользователем
+- фотографии еды (для анализа калорий)
+- текстовые описания еды (для расчёта БЖУ)
+- ответы на опросы
+
+2.4 Социальные данные
+- список друзей
+- данные о прогрессе, которыми пользователь делится с друзьями
+
+2.5 Технические данные
+- тип устройства и ОС
+- язык приложения
+- обезличенные данные об использовании приложения (аналитика)
+
+3. Как мы используем данные
+Данные используются для:
+- расчёта калорий и БЖУ
+- формирования персональных тренировок
+- отображения прогресса питания, воды и активности
+- работы социальных функций (друзья, совместный прогресс)
+- улучшения качества приложения
+
+4. Передача данных третьим лицам
+Мы не продаём персональные данные пользователей.
+
+Данные могут передаваться:
+- сервисам аналитики (в обезличенном виде)
+- облачным сервисам хранения данных
+
+Передача данных осуществляется только в объёме, необходимом для работы Приложения.
+
+5. Фото еды и анализ
+Фотографии еды используются исключительно для:
+- анализа и расчёта калорийности и БЖУ
+
+Мы не используем фотографии в рекламных целях и не публикуем их без согласия пользователя.
+
+6. Социальные функции
+Пользователь сам определяет:
+- кого добавить в друзья
+- какой прогресс будет доступен друзьям
+
+Информация о прогрессе видна только тем пользователям, которым вы предоставили доступ.
+
+7. Хранение и защита данных
+Мы применяем разумные технические и организационные меры для защиты данных от утраты, несанкционированного доступа и раскрытия.
+
+8. Права пользователя
+Пользователь имеет право:
+- просматривать и изменять свои данные
+- удалять аккаунт
+- отозвать согласие на обработку данных
+
+9. Изменения политики
+Мы можем обновлять настоящую Политику. Актуальная версия всегда доступна в Приложении.`,
+      termsText: `# Пользовательское соглашение (Terms of Use)
+
+1. Общие условия
+Настоящее Пользовательское соглашение регулирует использование фитнес‑приложения.
+
+Используя Приложение, пользователь соглашается с условиями данного Соглашения.
+
+2. Назначение приложения
+Приложение предоставляет:
+- расчёт калорий и БЖУ
+- рекомендации по тренировкам
+- отслеживание питания, воды и прогресса
+- социальные функции
+
+Приложение не является медицинским сервисом.
+
+3. Отказ от медицинской ответственности
+Информация и рекомендации в Приложении:
+- носят ознакомительный характер
+- не являются медицинской консультацией
+
+Пользователь использует Приложение на свой риск.
+
+Перед началом тренировок рекомендуется проконсультироваться со специалистом.
+
+4. Ответственность пользователя
+Пользователь обязуется:
+- предоставлять достоверные данные
+- использовать Приложение законно
+- не нарушать права других пользователей
+
+5. Социальные функции
+Пользователь несёт ответственность за:
+- контент, который он публикует
+- общение с другими пользователями
+
+Запрещены:
+- оскорбления
+- спам
+- злоупотребление функциями
+
+6. Блокировка аккаунта
+Мы оставляем за собой право:
+- ограничить или заблокировать аккаунт
+- удалить контент
+в случае нарушения условий Соглашения.
+
+7. Интеллектуальная собственность
+Все материалы Приложения (дизайн, тексты, тренировки, алгоритмы) являются нашей интеллектуальной собственностью.
+
+Копирование и распространение запрещены без разрешения.
+
+8. Ограничение ответственности
+Мы не несем ответственности за:
+- ошибки в расчётах калорий и БЖУ
+- травмы или вред здоровью
+- убытки, возникшие при использовании Приложения
+
+9. Изменения условий
+Мы можем изменять настоящее Соглашение. Продолжение использования означает согласие с обновлёнными условиями.`,
+    },
   },
   en: {
     welcome: {
@@ -894,20 +1127,77 @@ const translations = {
       placeholder: 'Enter your name',
       nextButton: 'Next',
     },
+    age: {
+      title: 'How old are you?',
+      subtitle: 'This will help us create a personalized program',
+      unit: 'years old',
+      continue: 'Continue',
+    },
+    niceToMeetYou: {
+      greeting: 'Nice to meet you,',
+    },
+    genderTheme: {
+      great: 'Great!',
+      willSetup: 'We will customize your theme to ',
+      male: 'male',
+      female: 'female',
+    },
     language: {
       select: 'Select language',
       russian: 'Русский',
       english: 'English',
       kazakh: 'Қазақша',
     },
+    returningUser: {
+      title: 'Have you used BioSlim before?',
+      subtitle: 'If you already have an account — sign in. If this is your first time — let\'s continue with registration.',
+      yesButton: 'Yes, I already have an account',
+      noButton: 'No, this is my first time',
+    },
     gender: {
       title: 'Select your gender',
       subtitle: 'This will help us create a personalized program',
       male: 'Male',
+      maleLabel: 'Guy',
       maleSubtitle: 'Program for men',
       female: 'Female',
+      femaleLabel: 'Girl',
       femaleSubtitle: 'Program for women',
       info: '💡 You can change this data later in settings',
+    },
+    caloriesMode: {
+      description: 'Creating your personal body transformation program',
+    },
+    saveData: {
+      message: 'Now let\'s save your data',
+    },
+    nutrition: {
+      caloriesLabel: 'You need to consume',
+      caloriesUnit: 'kcal',
+      caloriesDescription: 'per day to achieve your goal',
+      macrosLabel: 'Your macronutrients',
+      proteins: 'Proteins',
+      proteinsUnit: 'g',
+      carbs: 'Carbs',
+      carbsUnit: 'g',
+      fats: 'Fats',
+      fatsUnit: 'g',
+      macrosDescription: 'per day for optimal results',
+      waterLabel: 'You need to drink',
+      waterUnit: 'ml',
+      waterDescription: 'of water per day to maintain health',
+      continue: 'Continue',
+      summary: 'Daily summary',
+      startDay: 'Start your day',
+      addFirstMeal: 'add your first meal',
+      remaining: 'Remaining',
+      meals: 'Meals',
+      noRecords: 'No records. Add a dish for this meal.',
+      portion: 'Portion',
+      recipesFromProducts: 'Recipes from your products',
+      recipesSubtitle: 'Take a photo of products, and we will suggest meal ideas for your goal',
+      recipesFromProductsTitle: 'Recipes from your products',
+      recipesFromProductsSubtitle: 'Take a photo of products or upload a photo — we will suggest recipes that perfectly match your goal and nutrition.',
     },
     workoutActivity: {
       title: 'Activity level',
@@ -948,6 +1238,8 @@ const translations = {
       weightPlaceholder: '150',
       heightUnit: 'ft in',
       weightUnit: 'lbs',
+      cmUnit: 'cm',
+      kgUnit: 'kg',
       bmiLabel: 'Your Body Mass Index (BMI)',
       bmiSubtitle: 'This will help us better understand your condition',
       bmiInfo: 'Body Mass Index helps assess the correspondence between weight and height',
@@ -985,6 +1277,10 @@ const translations = {
       subtitle: 'Set a realistic goal',
       placeholder: '65',
       next: 'Next',
+      errorEmpty: 'Enter target weight',
+      errorInvalid: 'Enter a valid value',
+      errorLowerThanCurrent: 'Target weight must be lower than current',
+      errorHigherThanCurrent: 'Target weight must be higher than current',
     },
     speed: {
       titleLose: 'Weight loss speed',
@@ -1035,6 +1331,18 @@ const translations = {
       otherTags: ['Custom approach', 'Personalization'],
       info: 'We will select recipes and macronutrients according to your diet style',
     },
+    activityLevel: {
+      title: 'How active are you?',
+      subtitle: 'This will help us calculate your daily calorie needs',
+      low: 'Low activity',
+      lowDesc: 'Sedentary lifestyle, little movement',
+      moderate: 'Moderate activity',
+      moderateDesc: 'Light exercise 1-3 times per week',
+      high: 'High activity',
+      highDesc: 'Moderate exercise 3-5 times per week',
+      veryHigh: 'Very high activity',
+      veryHighDesc: 'Intense exercise 6-7 times per week',
+    },
     results: {
       title: 'Your plan is ready!',
       subtitle: 'Based on your data, we created an individual plan',
@@ -1062,6 +1370,13 @@ const translations = {
       getCode: 'Get code',
       sending: 'Sending...',
       googleSignUp: 'Sign up with Google',
+      appleSignUp: 'Sign up with Apple ID',
+    },
+    googleLoading: {
+      creatingAccount: 'Creating your account...',
+      loadingData: 'Loading data...',
+      pleaseWait: 'Please wait',
+      almostReady: 'Almost ready',
     },
     verification: {
       title: 'Enter code',
@@ -1098,6 +1413,7 @@ const translations = {
       connectionError: 'An error occurred while preparing login. Check your internet connection.',
       or: 'or',
       googleSignIn: 'Sign in with Google',
+      appleSignIn: 'Sign in with Apple ID',
     },
     profile: {
       tabMe: 'Me',
@@ -1113,6 +1429,7 @@ const translations = {
       target: 'Target',
       start: 'Start',
       updateWeight: 'Update weight',
+      newWeight: 'New weight',
       bodyTransform: 'Body transformation',
       bodyTransformSubtitle: 'AI will show how your result will look.',
       parameters: 'Parameters',
@@ -1206,6 +1523,7 @@ const translations = {
       notes: 'Notes',
       nutrition: 'Nutrition',
       workouts: 'Workouts',
+      friends: 'Friends',
       profile: 'Profile',
     },
     workouts: {
@@ -1421,6 +1739,7 @@ const translations = {
       checking: 'Checking...',
       updateEntry: 'Update entry',
       addToDiary: 'Add to diary',
+      addedToPastDate: 'Food successfully added to diary for {date}',
     },
     addMeal: {
       title: 'Add dish',
@@ -1533,6 +1852,8 @@ const translations = {
       water: 'Water',
       waterMarked: 'Marked today',
       waterClick: 'Tap to change',
+      sleep: 'Sleep',
+      stress: 'Stress',
       sleepStress: 'Sleep and stress',
       sleepStressMarked: 'Marked today',
       sleepStressClick: 'Tap to change',
@@ -1600,7 +1921,9 @@ const translations = {
       },
       calendar: {
         days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        daysFromSunday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
       },
+      days: 'days',
       waterModal: {
         title: '💧 Water',
         instruction: 'Swipe up/down on the tank to change the level',
@@ -1609,10 +1932,12 @@ const translations = {
         save: 'Save',
       },
       sleepStressModal: {
-        title: '😴 Sleep and stress',
-        sleepTitle: '😴 How did you sleep?',
-        stressTitle: '🧘 Stress level?',
+        title: 'Sleep and stress',
+        sleepTitle: 'How many hours did you sleep?',
+        stressTitle: 'Stress level?',
         save: 'Save',
+        hours: 'h',
+        outOf10: 'out of 10',
         options: {
           sleep: {
             terrible: 'Terrible',
@@ -1637,19 +1962,9 @@ const translations = {
         kcal: 'Kcal',
         months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
       },
-    },
-    nutrition: {
-      summary: 'Daily summary',
-      startDay: 'Start your day',
-      addFirstMeal: 'add your first meal',
-      remaining: 'Remaining',
-      meals: 'Meals',
-      noRecords: 'No records. Add a dish for this meal.',
-      portion: 'Portion',
-      recipesFromProducts: 'Recipes from your products',
-      recipesSubtitle: 'Take a photo of products, and we will suggest meal ideas for your goal',
-      recipesFromProductsTitle: 'Recipes from your products',
-      recipesFromProductsSubtitle: 'Take a photo of products or upload a photo — we will suggest recipes that perfectly match your goal and nutrition.',
+      wellnessStats: 'Condition',
+      noWellnessData: 'No data for selected period',
+      trackWaterSleepStress: 'Track water, sleep and stress every day',
     },
     recipes: {
       title: 'Recipes from your products',
@@ -1718,6 +2033,157 @@ const translations = {
       loading: 'Finding recipes...',
       loadingSubtext: 'Analyzing your products',
     },
+    privacy: {
+      consentTitle: 'Privacy\nFirst',
+      consentText: 'I agree to the processing of personal data and accept ',
+      privacyPolicy: 'Privacy Policy',
+      and: ' and ',
+      termsOfUse: 'Terms of Use',
+      dot: '.',
+      nextButton: 'Next',
+      saving: 'Saving...',
+      error: 'Error',
+      errorMessage: 'Failed to save consent. Please try again.',
+      backButton: 'Back',
+      privacyPolicyTitle: 'Privacy Policy',
+      termsTitle: 'Terms of Use',
+      privacyPolicyText: `# Privacy Policy
+
+1. General Provisions
+This Privacy Policy describes what data we collect, how we use, store, and protect personal data of fitness app users (hereinafter referred to as the "App").
+
+By using the App, the user confirms that they have read and agree to this Privacy Policy.
+
+2. What Data We Collect
+We may collect the following categories of data:
+
+2.1 Personal Data
+- name or nickname
+- profile photo (if added by the user)
+
+2.2 Health and Lifestyle Data
+- height, weight
+- goals (weight loss, muscle gain, etc.)
+- nutrition data (calories, macros)
+- water consumption data
+- workout progress
+
+2.3 User-Provided Content
+- food photos (for calorie analysis)
+- text descriptions of food (for macro calculation)
+- survey responses
+
+2.4 Social Data
+- friends list
+- progress data shared with friends
+
+2.5 Technical Data
+- device type and OS
+- app language
+- anonymized app usage data (analytics)
+
+3. How We Use Data
+Data is used for:
+- calculating calories and macros
+- creating personalized workouts
+- displaying nutrition, water, and activity progress
+- social features (friends, shared progress)
+- improving app quality
+
+4. Third-Party Data Sharing
+We do not sell users' personal data.
+
+Data may be shared with:
+- analytics services (in anonymized form)
+- cloud storage services
+
+Data is only shared to the extent necessary for the App to function.
+
+5. Food Photos and Analysis
+Food photos are used exclusively for:
+- analysis and calculation of calories and macros
+
+We do not use photos for advertising purposes and do not publish them without user consent.
+
+6. Social Features
+The user determines:
+- who to add as friends
+- what progress will be accessible to friends
+
+Progress information is visible only to users you have granted access to.
+
+7. Data Storage and Protection
+We apply reasonable technical and organizational measures to protect data from loss, unauthorized access, and disclosure.
+
+8. User Rights
+The user has the right to:
+- view and modify their data
+- delete their account
+- withdraw consent to data processing
+
+9. Policy Changes
+We may update this Policy. The current version is always available in the App.`,
+      termsText: `# Terms of Use
+
+1. General Terms
+These Terms of Use govern the use of the fitness app.
+
+By using the App, the user agrees to the terms of this Agreement.
+
+2. App Purpose
+The App provides:
+- calorie and macro calculation
+- workout recommendations
+- nutrition, water, and progress tracking
+- social features
+
+The App is not a medical service.
+
+3. Medical Disclaimer
+Information and recommendations in the App:
+- are for informational purposes only
+- are not medical advice
+
+The user uses the App at their own risk.
+
+Before starting workouts, it is recommended to consult with a specialist.
+
+4. User Responsibility
+The user agrees to:
+- provide accurate data
+- use the App lawfully
+- not violate the rights of other users
+
+5. Social Features
+The user is responsible for:
+- content they publish
+- communication with other users
+
+Prohibited:
+- insults
+- spam
+- abuse of features
+
+6. Account Blocking
+We reserve the right to:
+- restrict or block an account
+- remove content
+in case of violation of these Terms.
+
+7. Intellectual Property
+All App materials (design, texts, workouts, algorithms) are our intellectual property.
+
+Copying and distribution are prohibited without permission.
+
+8. Limitation of Liability
+We are not responsible for:
+- errors in calorie and macro calculations
+- injuries or health harm
+- losses incurred while using the App
+
+9. Changes to Terms
+We may modify these Terms. Continued use means agreement with the updated terms.`,
+    },
   },
   kz: {
     welcome: {
@@ -1736,20 +2202,77 @@ const translations = {
       placeholder: 'Атыңызды енгізіңіз',
       nextButton: 'Келесі',
     },
+    age: {
+      title: 'Сіз қанша жастасыз?',
+      subtitle: 'Бұл бізге жекеленген бағдарлама құруға көмектеседі',
+      unit: 'жас',
+      continue: 'Жалғастыру',
+    },
+    niceToMeetYou: {
+      greeting: 'Танысқанымызға қуаныштымын,',
+    },
+    genderTheme: {
+      great: 'Тамаша!',
+      willSetup: 'Біз сіздің тақырыбыңызды ',
+      male: 'ер адамға',
+      female: 'әйел адамға',
+    },
     language: {
       select: 'Тілді таңдаңыз',
       russian: 'Русский',
       english: 'English',
       kazakh: 'Қазақша',
     },
+    returningUser: {
+      title: 'Сіз бұрын BioSlim пайдаландыңыз ба?',
+      subtitle: 'Егер сізде аккаунт бар болса — кіріңіз. Егер бұл сіздің алғашқы рет болса — тіркелуді жалғастырайық.',
+      yesButton: 'Иә, менде аккаунт бар',
+      noButton: 'Жоқ, бұл менің алғашқы ретім',
+    },
     gender: {
       title: 'Жынысыңызды таңдаңыз',
       subtitle: 'Бұл бізге жекеленген бағдарлама құруға көмектеседі',
       male: 'Ер',
+      maleLabel: 'Жігіт',
       maleSubtitle: 'Ерлерге арналған бағдарлама',
       female: 'Әйел',
+      femaleLabel: 'Қыз',
       femaleSubtitle: 'Әйелдерге арналған бағдарлама',
       info: '💡 Сіз бұл деректерді кейінірек параметрлерде өзгерте аласыз',
+    },
+    caloriesMode: {
+      description: 'Сіздің жеке дене трансформациясы бағдарламаңызды жасауда',
+    },
+    saveData: {
+      message: 'Енді сіздің деректеріңізді сақтайық',
+    },
+    nutrition: {
+      caloriesLabel: 'Сізге тұтыну керек',
+      caloriesUnit: 'ккал',
+      caloriesDescription: 'күніне мақсатыңызға жету үшін',
+      macrosLabel: 'Сіздің макронутриенттеріңіз',
+      proteins: 'Ақуыздар',
+      proteinsUnit: 'г',
+      carbs: 'Көмірсулар',
+      carbsUnit: 'г',
+      fats: 'Майлар',
+      fatsUnit: 'г',
+      macrosDescription: 'күніне оңтайлы нәтиже үшін',
+      waterLabel: 'Сізге ішу керек',
+      waterUnit: 'мл',
+      waterDescription: 'су күніне денсаулықты сақтау үшін',
+      continue: 'Жалғастыру',
+      summary: 'Күнделікті қорытынды',
+      startDay: 'Күніңізді бастаңыз',
+      addFirstMeal: 'бірінші тағамды қосыңыз',
+      remaining: 'Қалды',
+      meals: 'Тағамдар',
+      noRecords: 'Жазбалар жоқ. Осы тағамға блюдо қосыңыз.',
+      portion: 'Порция',
+      recipesFromProducts: 'Сіздің өнімдеріңізден рецепттер',
+      recipesSubtitle: 'Өнімдердің фотосын түсіріңіз, біз мақсатыңызға сәйкес тағам идеяларын ұсынамыз',
+      recipesFromProductsTitle: 'Сіздің өнімдеріңізден рецепттер',
+      recipesFromProductsSubtitle: 'Өнімдердің фотосын түсіріңіз немесе фото жүктеңіз — біз мақсатыңызға және тағамдануға мінсіз сәйкес келетін рецепттерді ұсынамыз.',
     },
     workoutActivity: {
       title: 'Белсенділік деңгейі',
@@ -1790,6 +2313,8 @@ const translations = {
       weightPlaceholder: '70',
       heightUnit: 'см',
       weightUnit: 'кг',
+      cmUnit: 'см',
+      kgUnit: 'кг',
       bmiLabel: 'Сіздің дене массасы индексі (BMI)',
       bmiSubtitle: 'Бұл бізге сіздің жағдайыңызды жақсырақ түсінуге көмектеседі',
       bmiInfo: 'Дене массасы индексі салмақ пен бойдың сәйкестігін бағалауға көмектеседі',
@@ -1827,6 +2352,10 @@ const translations = {
       subtitle: 'Реалистік мақсат қойыңыз',
       placeholder: '65',
       next: 'Келесі',
+      errorEmpty: 'Мақсаттық салмақты енгізіңіз',
+      errorInvalid: 'Дұрыс мәнді енгізіңіз',
+      errorLowerThanCurrent: 'Мақсаттық салмақ ағымдағыдан төмен болуы керек',
+      errorHigherThanCurrent: 'Мақсаттық салмақ ағымдағыдан жоғары болуы керек',
     },
     speed: {
       titleLose: 'Арықтау жылдамдығы',
@@ -1877,6 +2406,18 @@ const translations = {
       otherTags: ['Өз тәсілі', 'Жекелендіру'],
       info: 'Біз сіздің тамақтану стиліңізге сәйкес рецептер мен макронутриенттерді таңдаймыз',
     },
+    activityLevel: {
+      title: 'Сіз қаншалықты белсендісіз?',
+      subtitle: 'Бұл бізге күнделікті калория қажеттілігіңізді есептеуге көмектеседі',
+      low: 'Төмен белсенділік',
+      lowDesc: 'Отырықшы өмір салты, аз қозғалыс',
+      moderate: 'Орташа белсенділік',
+      moderateDesc: 'Жеңіл жаттығулар аптасына 1-3 рет',
+      high: 'Жоғары белсенділік',
+      highDesc: 'Орташа жаттығулар аптасына 3-5 рет',
+      veryHigh: 'Өте жоғары белсенділік',
+      veryHighDesc: 'Қарқынды жаттығулар аптасына 6-7 рет',
+    },
     results: {
       title: 'Сіздің жоспарыңыз дайын!',
       subtitle: 'Сіздің деректеріңізге сүйене отырып, біз жекеленген жоспар құрдық',
@@ -1904,6 +2445,13 @@ const translations = {
       getCode: 'Код алу',
       sending: 'Жіберілуде...',
       googleSignUp: 'Google арқылы тіркелу',
+      appleSignUp: 'Apple ID арқылы тіркелу',
+    },
+    googleLoading: {
+      creatingAccount: 'Аккаунтыңызды жасауда...',
+      loadingData: 'Деректерді жүктеуде...',
+      pleaseWait: 'Күте тұрыңыз',
+      almostReady: 'Дерлік дайын',
     },
     verification: {
       title: 'Кодты енгізіңіз',
@@ -1940,6 +2488,7 @@ const translations = {
       connectionError: 'Кіру дайындау кезінде қате пайда болды. Интернет байланысын тексеріңіз.',
       or: 'немесе',
       googleSignIn: 'Google арқылы кіру',
+      appleSignIn: 'Apple ID арқылы кіру',
     },
     profile: {
       tabMe: 'Мен',
@@ -1955,6 +2504,7 @@ const translations = {
       target: 'Мақсат',
       start: 'Бастау',
       updateWeight: 'Салмақты жаңарту',
+      newWeight: 'Жаңа салмақ',
       bodyTransform: 'Дене трансформациясы',
       bodyTransformSubtitle: 'AI нәтижеңіздің қалай көрінетінін көрсетеді.',
       parameters: 'Параметрлер',
@@ -2047,6 +2597,7 @@ const translations = {
       notes: 'Жазбалар',
       nutrition: 'Тағамдану',
       workouts: 'Жаттығулар',
+      friends: 'Достар',
       profile: 'Профиль',
     },
     workouts: {
@@ -2262,6 +2813,7 @@ const translations = {
       checking: 'Тексерілуде...',
       updateEntry: 'Жазбаны жаңарту',
       addToDiary: 'Күнделікке қосу',
+      addedToPastDate: 'Тағам {date} күніне күнделікке сәтті қосылды',
     },
     addMeal: {
       title: 'Блюдо қосу',
@@ -2374,6 +2926,8 @@ const translations = {
       water: 'Су',
       waterMarked: 'Бүгін белгіленді',
       waterClick: 'Өзгерту үшін басыңыз',
+      sleep: 'Ұйқы',
+      stress: 'Стресс',
       sleepStress: 'Ұйқы және стресс',
       sleepStressMarked: 'Бүгін белгіленді',
       sleepStressClick: 'Өзгерту үшін басыңыз',
@@ -2441,7 +2995,9 @@ const translations = {
       },
       calendar: {
         days: ['Дү', 'Сй', 'Ср', 'Бе', 'Жм', 'Сб', 'Же'],
+        daysFromSunday: ['Же', 'Дү', 'Сй', 'Ср', 'Бе', 'Жм', 'Сб'],
       },
+      days: 'күн',
       waterModal: {
         title: '💧 Су',
         instruction: 'Деңгейді өзгерту үшін резервуар бойымен жоғары/төмен жүргізіңіз',
@@ -2450,10 +3006,12 @@ const translations = {
         save: 'Сақтау',
       },
       sleepStressModal: {
-        title: '😴 Ұйқы және стресс',
-        sleepTitle: '😴 Қалай ұйықтадыңыз?',
-        stressTitle: '🧘 Стресс деңгейі?',
+        title: 'Ұйқы және стресс',
+        sleepTitle: 'Неше сағат ұйықтадыңыз?',
+        stressTitle: 'Стресс деңгейі?',
         save: 'Сақтау',
+        hours: 'сағ',
+        outOf10: '10-нан',
         options: {
           sleep: {
             terrible: 'Қорқынышты',
@@ -2478,19 +3036,9 @@ const translations = {
         kcal: 'Ккал',
         months: ['Қаңтар', 'Ақпан', 'Наурыз', 'Сәуір', 'Мамыр', 'Маусым', 'Шілде', 'Тамыз', 'Қыркүйек', 'Қазан', 'Қараша', 'Желтоқсан'],
       },
-    },
-    nutrition: {
-      summary: 'Күнделікті қорытынды',
-      startDay: 'Күніңізді бастаңыз',
-      addFirstMeal: 'бірінші тағамды қосыңыз',
-      remaining: 'Қалды',
-      meals: 'Тағамдар',
-      noRecords: 'Жазбалар жоқ. Осы тағамға блюдо қосыңыз.',
-      portion: 'Порция',
-      recipesFromProducts: 'Сіздің өнімдеріңізден рецепттер',
-      recipesSubtitle: 'Өнімдердің фотосын түсіріңіз, біз мақсатыңызға сәйкес тағам идеяларын ұсынамыз',
-      recipesFromProductsTitle: 'Сіздің өнімдеріңізден рецепттер',
-      recipesFromProductsSubtitle: 'Өнімдердің фотосын түсіріңіз немесе фото жүктеңіз — біз мақсатыңызға және тағамдануға мінсіз сәйкес келетін рецепттерді ұсынамыз.',
+      wellnessStats: 'Жағдай',
+      noWellnessData: 'Таңдалған кезең үшін деректер жоқ',
+      trackWaterSleepStress: 'Күн сайын су, ұйқы және стрессті бақылаңыз',
     },
     recipes: {
       title: 'Сіздің өнімдеріңізден рецепттер',
@@ -2559,6 +3107,157 @@ const translations = {
       loading: 'Рецепттерді табуда...',
       loadingSubtext: 'Сіздің өнімдеріңізді талдауда',
     },
+    privacy: {
+      consentTitle: 'Құпиялылық\nбәрінен жоғары',
+      consentText: 'Мен жеке деректерді өңдеуге келісемін және қабылдаймын ',
+      privacyPolicy: 'Құпиялылық саясаты',
+      and: ' және ',
+      termsOfUse: 'Пайдаланушы келісімі',
+      dot: '.',
+      nextButton: 'Әрі қарай',
+      saving: 'Сақталуда...',
+      error: 'Қате',
+      errorMessage: 'Келісімді сақтау мүмкін болмады. Қайталап көріңіз.',
+      backButton: 'Артқа',
+      privacyPolicyTitle: 'Құпиялылық саясаты',
+      termsTitle: 'Пайдаланушы келісімі',
+      privacyPolicyText: `# Құпиялылық саясаты
+
+1. Жалпы ережелер
+Осы Құпиялылық саясаты біз қандай деректерді жинайтынымызды, фитнес қолданбасы пайдаланушыларының жеке деректерін қалай пайдаланатынымызды, сақтайтынымызды және қорғайтынымызды сипаттайды (бұдан әрі — «Қолданба»).
+
+Қолданбаны пайдалану арқылы пайдаланушы осы Құпиялылық саясатымен танысқанын және келісетінін растайды.
+
+2. Біз қандай деректерді жинаймыз
+Біз келесі деректер санаттарын жинай аламыз:
+
+2.1 Жеке деректер
+- аты немесе бүркеншік аты
+- профиль фотосы (пайдаланушы қосса)
+
+2.2 Денсаулық және өмір салты туралы деректер
+- бой, салмақ
+- мақсаттар (арықтау, масса жинау және т.б.)
+- тағамдану туралы деректер (калориялар, БҚМ)
+- су тұтыну туралы деректер
+- жаттығу прогресі
+
+2.3 Пайдаланушы ұсынған мазмұн
+- тағамның фотолары (калорияларды талдау үшін)
+- тағамның мәтіндік сипаттамалары (БҚМ есептеу үшін)
+- сауалнамаларға жауаптар
+
+2.4 Әлеуметтік деректер
+- достар тізімі
+- достармен бөлісетін прогресс туралы деректер
+
+2.5 Техникалық деректер
+- құрылғы түрі және ОЖ
+- қолданба тілі
+- қолданбаны пайдалану туралы жеке емес деректер (аналитика)
+
+3. Біз деректерді қалай пайдаланамыз
+Деректер мыналар үшін пайдаланылады:
+- калориялар мен БҚМ есептеу
+- жеке жаттығуларды қалыптастыру
+- тағамдану, су және белсенділік прогресін көрсету
+- әлеуметтік функциялардың жұмысы (достар, ортақ прогресс)
+- қолданба сапасын жақсарту
+
+4. Деректерді үшінші тараптарға беру
+Біз пайдаланушылардың жеке деректерін сатпаймыз.
+
+Деректер мыналарға берілуі мүмкін:
+- аналитика қызметтеріне (жеке емес түрде)
+- бұлттық деректерді сақтау қызметтеріне
+
+Деректерді беру тек Қолданбаның жұмысы үшін қажетті көлемде жүзеге асырылады.
+
+5. Тағамның фотолары және талдау
+Тағамның фотолары тек мыналар үшін пайдаланылады:
+- калориялылық пен БҚМ талдау және есептеу
+
+Біз фотоларды жарнамалық мақсатта пайдаланбаймыз және пайдаланушының келісімінсіз жариялмаймыз.
+
+6. Әлеуметтік функциялар
+Пайдаланушы өзі анықтайды:
+- кімді достарға қосу керек
+- қандай прогресс достарға қолжетімді болады
+
+Прогресс туралы ақпарат тек сіз қол жеткізу берген пайдаланушыларға көрінеді.
+
+7. Деректерді сақтау және қорғау
+Біз деректерді жоғалтудан, рұқсатсыз қол жеткізуден және ашудан қорғау үшін ақылға қонымды техникалық және ұйымдастырушылық шараларды қолданамыз.
+
+8. Пайдаланушы құқықтары
+Пайдаланушының құқығы бар:
+- өз деректерін көру және өзгерту
+- аккаунтын жою
+- деректерді өңдеуге келісімді кері қайтарып алу
+
+9. Саясат өзгерістері
+Біз осы Саясатты жаңарта аламыз. Ағымдағы нұсқа әрқашан Қолданбада қолжетімді.`,
+      termsText: `# Пайдаланушы келісімі
+
+1. Жалпы шарттар
+Осы Пайдаланушы келісімі фитнес қолданбасын пайдалануды реттейді.
+
+Қолданбаны пайдалану арқылы пайдаланушы осы Келісім шарттарымен келіседі.
+
+2. Қолданбаның мақсаты
+Қолданба мыналарды ұсынады:
+- калориялар мен БҚМ есептеу
+- жаттығу бойынша ұсыныстар
+- тағамдануды, суды және прогресті бақылау
+- әлеуметтік функциялар
+
+Қолданба медициналық қызмет емес.
+
+3. Медициналық жауапкершіліктен бас тарту
+Қолданбадағы ақпарат пен ұсыныстар:
+- танысу сипатына ие
+- медициналық кеңес емес
+
+Пайдаланушы Қолданбаны өз тәуекелі бойынша пайдаланады.
+
+Жаттығуларды бастамас бұрын маманмен кеңесу ұсынылады.
+
+4. Пайдаланушы жауапкершілігі
+Пайдаланушы міндеттенеді:
+- дұрыс деректерді ұсыну
+- Қолданбаны заңды түрде пайдалану
+- басқа пайдаланушылардың құқықтарын бұзбау
+
+5. Әлеуметтік функциялар
+Пайдаланушы мыналар үшін жауапты:
+- жариялайтын мазмұн
+- басқа пайдаланушылармен қарым-қатынас
+
+Тыйым салынған:
+- қорлау
+- спам
+- функцияларды теріс пайдалану
+
+6. Аккаунтты бұғаттау
+Біз құқығымызды сақтаймыз:
+- аккаунтты шектеу немесе бұғаттау
+- мазмұнды жою
+Келісім шарттарын бұзған жағдайда.
+
+7. Зияткерлік меншік
+Қолданбаның барлық материалдары (дизайн, мәтіндер, жаттығулар, алгоритмдер) біздің зияткерлік меншігіміз болып табылады.
+
+Көшіру және тарату рұқсатсыз тыйым салынған.
+
+8. Жауапкершілікті шектеу
+Біз мыналар үшін жауапты емеспіз:
+- калориялар мен БҚМ есептеулеріндегі қателер
+- жарақаттар немесе денсаулыққа зиян
+- Қолданбаны пайдалану кезінде туындаған шығындар
+
+9. Шарттар өзгерістері
+Біз осы Келісімді өзгерте аламыз. Пайдалануды жалғастыру жаңартылған шарттармен келісуді білдіреді.`,
+    },
   },
 };
 
@@ -2595,8 +3294,18 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const keys = key.split('.');
     let value: any = translations[language];
     
+    if (!value) {
+      console.warn(`Translation object missing for language: ${language}, key: ${key}`);
+      return key;
+    }
+    
     for (const k of keys) {
-      value = value?.[k];
+      if (value && typeof value === 'object') {
+        value = value[k];
+      } else {
+        value = undefined;
+        break;
+      }
     }
     
     // Если значение - массив, возвращаем его как есть
@@ -2604,7 +3313,29 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return value;
     }
     
-    return value || key;
+    // Если значение не найдено, возвращаем ключ
+    if (value === undefined || value === null) {
+      console.warn(`Translation missing for key: ${key} (language: ${language})`);
+      // Попробуем найти в русском языке как fallback
+      if (language !== 'ru') {
+        let fallbackValue: any = translations.ru;
+        for (const k of keys) {
+          if (fallbackValue && typeof fallbackValue === 'object') {
+            fallbackValue = fallbackValue[k];
+          } else {
+            fallbackValue = undefined;
+            break;
+          }
+        }
+        if (fallbackValue !== undefined && fallbackValue !== null) {
+          return String(fallbackValue);
+        }
+      }
+      return key;
+    }
+    
+    // Убеждаемся, что возвращаем строку
+    return String(value);
   };
 
   return (

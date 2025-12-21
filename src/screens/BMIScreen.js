@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Dimensions, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Dimensions, ScrollView, Platform } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import NavBar from '../components/NavBar';
@@ -24,6 +24,7 @@ const BMIScreen = ({ navigation }) => {
   const gradientColors = isMale 
     ? ['#FF6B35', '#F7931E'] // Оранжевый для мужчин
     : ['#EC4899', '#DB2777']; // Розовый для женщин
+  const dangerGradientColors = ['#EF4444', '#DC2626']; // Красный градиент для опасных категорий
   
   // Расчет BMI
   const getBMI = () => {
@@ -47,6 +48,9 @@ const BMIScreen = ({ navigation }) => {
 
   const bmi = getBMI();
   const bmiCategory = getBMICategory(bmi);
+  // Красим блок BMI в красный для недостаточного, избыточного и ожирения
+  const isDangerBmi = !!bmi && (bmi < 18.5 || bmi >= 25);
+  const bmiCardGradient = isDangerBmi ? dangerGradientColors : gradientColors;
 
   // Анимации
   const scaleAnim = useRef(new Animated.Value(0)).current;
@@ -107,8 +111,8 @@ const BMIScreen = ({ navigation }) => {
     <SafeAreaView style={styles.container}>
       <NavBar
         onBack={() => navigation.goBack()}
-        currentStep={5}
-        totalSteps={10}
+        currentStep={4}
+        totalSteps={9}
       />
       
       {isVerySmall ? (
@@ -146,7 +150,7 @@ const BMIScreen = ({ navigation }) => {
             ]}
           >
             <LinearGradient
-              colors={gradientColors}
+              colors={bmiCardGradient}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={[styles.bmiGradient, isVerySmall && styles.bmiGradientSmall]}
@@ -156,7 +160,13 @@ const BMIScreen = ({ navigation }) => {
                 <Text style={[styles.bmiValue, isVerySmall && styles.bmiValueSmall, { color: '#FFFFFF' }]}>
                   {displayedBMI}
                 </Text>
-                <View style={[styles.bmiCategory, isVerySmall && styles.bmiCategorySmall, { backgroundColor: 'rgba(255, 255, 255, 0.3)' }]}>
+                <View
+                  style={[
+                    styles.bmiCategory,
+                    isVerySmall && styles.bmiCategorySmall,
+                    { backgroundColor: isDangerBmi ? 'rgba(239, 68, 68, 0.35)' : 'rgba(255, 255, 255, 0.3)' },
+                  ]}
+                >
                   <Text style={[styles.bmiCategoryText, isVerySmall && styles.bmiCategoryTextSmall]}>
                     {bmiCategory.text}
                   </Text>
@@ -195,7 +205,7 @@ const BMIScreen = ({ navigation }) => {
                 <Text style={[styles.buttonText, isVerySmall && styles.buttonTextSmall]}>
                   {t('heightWeight.continue') || 'Продолжить'}
                 </Text>
-                <Text style={[styles.buttonEmoji, isVerySmall && styles.buttonEmojiSmall]}>→</Text>
+                {Platform.OS !== 'android' && <Text style={[styles.buttonEmoji, isVerySmall && styles.buttonEmojiSmall]}>→</Text>}
               </LinearGradient>
             </TouchableOpacity>
           </View>
@@ -227,7 +237,7 @@ const BMIScreen = ({ navigation }) => {
             ]}
           >
             <LinearGradient
-              colors={gradientColors}
+              colors={bmiCardGradient}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.bmiGradient}
@@ -237,7 +247,12 @@ const BMIScreen = ({ navigation }) => {
                 <Text style={[styles.bmiValue, { color: '#FFFFFF' }]}>
                   {displayedBMI}
                 </Text>
-                <View style={[styles.bmiCategory, { backgroundColor: 'rgba(255, 255, 255, 0.3)' }]}>
+                <View
+                  style={[
+                    styles.bmiCategory,
+                    { backgroundColor: isDangerBmi ? 'rgba(239, 68, 68, 0.35)' : 'rgba(255, 255, 255, 0.3)' },
+                  ]}
+                >
                   <Text style={styles.bmiCategoryText}>{bmiCategory.text}</Text>
                 </View>
               </View>
@@ -271,7 +286,7 @@ const BMIScreen = ({ navigation }) => {
                 style={styles.buttonGradient}
               >
                 <Text style={styles.buttonText}>{t('heightWeight.continue') || 'Продолжить'}</Text>
-                <Text style={styles.buttonEmoji}>→</Text>
+                {Platform.OS !== 'android' && <Text style={styles.buttonEmoji}>→</Text>}
               </LinearGradient>
             </TouchableOpacity>
           </View>

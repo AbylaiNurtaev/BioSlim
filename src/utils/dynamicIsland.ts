@@ -1,32 +1,41 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { areNotificationsSupported } from './notifications';
 
-// Настройка обработчика уведомлений
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+// Настройка обработчика уведомлений (только если уведомления поддерживаются)
+if (areNotificationsSupported()) {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 /**
  * Запрашивает разрешения на уведомления
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
-  if (Platform.OS !== 'ios') {
+  // Проверяем поддержку уведомлений
+  if (!areNotificationsSupported()) {
     return false;
   }
 
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
+  try {
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    let finalStatus = existingStatus;
 
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
+    if (existingStatus !== 'granted') {
+      const { status } = await Notifications.requestPermissionsAsync();
+      finalStatus = status;
+    }
+
+    return finalStatus === 'granted';
+  } catch (error) {
+    console.warn('Failed to request notification permissions:', error);
+    return false;
   }
-
-  return finalStatus === 'granted';
 }
 
 /**
@@ -34,26 +43,35 @@ export async function requestNotificationPermissions(): Promise<boolean> {
  * При нажатии открывает раздел добавления питания
  */
 export async function createFoodScanNotification(): Promise<string | null> {
+  if (!areNotificationsSupported()) {
+    return null;
+  }
+
   const hasPermission = await requestNotificationPermissions();
   if (!hasPermission) {
     console.warn('Нет разрешения на уведомления');
     return null;
   }
 
-  const notificationId = await Notifications.scheduleNotificationAsync({
-    content: {
-      title: '📷 Добавить питание',
-      body: 'Нажмите, чтобы быстро добавить блюдо',
-      data: {
-        screen: 'SelectMealType',
-        action: 'addFood',
+  try {
+    const notificationId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: '📷 Добавить питание',
+        body: 'Нажмите, чтобы быстро добавить блюдо',
+        data: {
+          screen: 'SelectMealType',
+          action: 'addFood',
+        },
+        sound: true,
       },
-      sound: true,
-    },
-    trigger: null, // Немедленное уведомление
-  });
+      trigger: null, // Немедленное уведомление
+    });
 
-  return notificationId;
+    return notificationId;
+  } catch (error) {
+    console.warn('Failed to create notification:', error);
+    return null;
+  }
 }
 
 /**
@@ -61,23 +79,40 @@ export async function createFoodScanNotification(): Promise<string | null> {
  */
 export function setupNotificationHandler(
   navigation: any
-): Notifications.NotificationResponseListener {
-  return Notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response.notification.request.content.data;
-    
-    if (data?.screen === 'SelectMealType' && data?.action === 'addFood') {
-      // Переход в раздел добавления питания
-      navigation.navigate('SelectMealType');
-    }
-  });
+): Notifications.NotificationResponseListener | null {
+  if (!areNotificationsSupported()) {
+    return null;
+  }
+
+  try {
+    return Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      
+      if (data?.screen === 'SelectMealType' && data?.action === 'addFood') {
+        // Переход в раздел добавления питания
+        navigation.navigate('SelectMealType');
+      }
+    });
+  } catch (error) {
+    console.warn('Failed to setup notification handler:', error);
+    return null;
+  }
 }
 
 /**
  * Удаляет обработчик уведомлений
  */
 export function removeNotificationHandler(
-  subscription: Notifications.NotificationResponseListener
+  subscription: Notifications.NotificationResponseListener | null
 ): void {
-  Notifications.removeNotificationSubscription(subscription);
+  if (!subscription || !areNotificationsSupported()) {
+    return;
+  }
+
+  try {
+    Notifications.removeNotificationSubscription(subscription);
+  } catch (error) {
+    console.warn('Failed to remove notification handler:', error);
+  }
 }
 

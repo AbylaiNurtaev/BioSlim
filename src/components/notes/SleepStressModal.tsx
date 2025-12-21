@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,22 +8,22 @@ import {
   Animated,
   Dimensions,
   Platform,
-  PanResponder,
-  PanResponderInstance,
+  ScrollView,
 } from 'react-native';
+import { Picker } from '@react-native-picker/picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLanguage } from '../../context/LanguageContext';
 
 // --- КОНСТАНТЫ ---
 const COLORS = {
   text: '#111214',
+  textLight: '#6B7280',
   accent: '#F97316',
   bg: '#FFFFFF',
   border: '#E5E7EB',
 };
 
-const THUMB_SIZE = 48; // Компактнее, чтобы трек заполнялся полностью
-const { width: windowWidth } = Dimensions.get('window');
+const { width: windowWidth, height: windowHeight } = Dimensions.get('window');
 
 // --- ТИПЫ ---
 interface Option {
@@ -49,182 +49,86 @@ interface HorizontalSelectorProps {
   options: Option[];
   getOption: (v: number) => Option;
   sliderWidth: number; // Передаем ширину
+  maxValue: number; // Максимальное значение (10 для стресса, 12 для сна)
 }
 
-// --- ДАННЫЕ ---
-const getSleepOptions = (t: (key: string) => string): Option[] => [
-  { value: 0, emoji: '😫', label: t('notes.sleepStressModal.options.sleep.terrible'), color: '#EF4444', bg: '#FEE2E2' },
-  { value: 2, emoji: '😕', label: t('notes.sleepStressModal.options.sleep.bad'), color: '#F97316', bg: '#FFEDD5' },
-  { value: 4, emoji: '😐', label: t('notes.sleepStressModal.options.sleep.average'), color: '#FBBF24', bg: '#FEF3C7' },
-  { value: 6, emoji: '😊', label: t('notes.sleepStressModal.options.sleep.good'), color: '#34D399', bg: '#D1FAE5' },
-  { value: 8, emoji: '😴', label: t('notes.sleepStressModal.options.sleep.excellent'), color: '#10B981', bg: '#D1FAE5' },
-  { value: 10, emoji: '🌟', label: t('notes.sleepStressModal.options.sleep.perfect'), color: '#059669', bg: '#A7F3D0' },
-];
-
-const getStressOptions = (t: (key: string) => string): Option[] => [
-  { value: 0, emoji: '😎', label: t('notes.sleepStressModal.options.stress.calm'), color: '#10B981', bg: '#D1FAE5' },
-  { value: 2, emoji: '😌', label: t('notes.sleepStressModal.options.stress.relaxed'), color: '#34D399', bg: '#D1FAE5' },
-  { value: 4, emoji: '😐', label: t('notes.sleepStressModal.options.stress.normal'), color: '#FBBF24', bg: '#FEF3C7' },
-  { value: 6, emoji: '😟', label: t('notes.sleepStressModal.options.stress.tense'), color: '#F97316', bg: '#FFEDD5' },
-  { value: 8, emoji: '😰', label: t('notes.sleepStressModal.options.stress.stress'), color: '#EF4444', bg: '#FEE2E2' },
-  { value: 10, emoji: '🤯', label: t('notes.sleepStressModal.options.stress.panic'), color: '#DC2626', bg: '#FEE2E2' },
-];
-
 // --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
-const getOption = (v: number, options: Option[]): Option => {
-  if (v >= 9) return options[5];
-  if (v >= 7) return options[4];
-  if (v >= 5) return options[3];
-  if (v >= 3) return options[2];
-  if (v >= 1) return options[1];
-  return options[0];
+// Конвертация значения 0-10 в часы сна (1-12 часов)
+const convertQualityToHours = (quality: number): number => {
+  // quality: 0-10, результат: 1-12 часов
+  // 0 -> 1ч, 10 -> 12ч
+  return 1 + (quality / 10) * 11;
 };
 
-// ---------------------- HorizontalSelector КОМПОНЕНТ ----------------------
+// Конвертация часов сна (1-12) в значение 0-10
+const convertHoursToQuality = (hours: number): number => {
+  // hours: 1-12, результат: 0-10
+  if (hours <= 1) return 0;
+  if (hours >= 12) return 10;
+  return Math.round(((hours - 1) / 11) * 10);
+};
 
-const HorizontalSelector: React.FC<HorizontalSelectorProps> = ({ value, onChange, getOption, sliderWidth }) => {
-  const { t } = useLanguage();
-  const trackWidth = sliderWidth - THUMB_SIZE;
-  const startPositionRef = useRef(0);
-  const currentPositionRef = useRef((value / 10) * trackWidth);
-  const isDraggingRef = useRef(false);
-  const lastValueRef = useRef(value);
+// Получение эмоджи для сна в зависимости от часов (более частые переходы для плавной смены)
+const getSleepEmoji = (hours: number): string => {
+  if (hours >= 9.5) return '😴'; // Отлично
+  if (hours >= 7.5) return '😊'; // Хорошо
+  if (hours >= 5.5) return '😐'; // Средне
+  if (hours >= 3.5) return '😟'; // Плохо
+  if (hours >= 2) return '😵'; // Очень плохо
+  return '😵'; // Минимум
+};
 
-  // Animated.Value для позиционирования ползунка
-  const position = useRef(new Animated.Value((value / 10) * trackWidth)).current;
+// Получение эмоджи для стресса в зависимости от значения (более частые переходы для плавной смены)
+const getStressEmoji = (value: number): string => {
+  if (value >= 8.5) return '🤯'; // Паника
+  if (value >= 6.5) return '😰'; // Стресс
+  if (value >= 4.5) return '😟'; // Напряженный
+  if (value >= 2.5) return '😐'; // Нормальный
+  if (value >= 0.5) return '😌'; // Спокойный
+  return '😌'; // Минимум
+};
 
-  // Синхронизируем ref с текущим значением
-  React.useEffect(() => {
-    lastValueRef.current = value;
-    if (!isDraggingRef.current) {
-      const targetPos = (value / 10) * trackWidth;
-      currentPositionRef.current = targetPos;
-      Animated.spring(position, {
-        toValue: targetPos,
-        tension: 100,
-        friction: 8,
-        useNativeDriver: false,
-      }).start();
-    }
-  }, [value, trackWidth]);
+// Конвертация значения 0-10 в уровень стресса (текст)
+const convertQualityToStressLevel = (quality: number): 'низкий' | 'средний' | 'высокий' => {
+  if (quality >= 7) return 'высокий';
+  if (quality >= 3) return 'средний';
+  return 'низкий';
+};
 
-  // PanResponder для обработки жестов
-  const panResponder = useRef<PanResponderInstance>(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+// Конвертация уровня стресса (текст) в значение 0-10
+const convertStressLevelToQuality = (level: string): number => {
+  const normalized = level.toLowerCase();
+  if (normalized.includes('высок') || normalized.includes('high') || normalized.includes('panic') || normalized.includes('stress')) return 8;
+  if (normalized.includes('средн') || normalized.includes('normal') || normalized.includes('medium') || normalized.includes('tense')) return 5;
+  return 2; // низкий
+};
 
-      onPanResponderGrant: () => {
-        isDraggingRef.current = true;
-        position.stopAnimation();
-        // Используем текущую позицию из ref
-        startPositionRef.current = currentPositionRef.current;
-      },
+// ---------------------- Picker Counter КОМПОНЕНТ ----------------------
 
-      onPanResponderMove: (_, gesture) => {
-        const rawNewPos = startPositionRef.current + gesture.dx;
-        const newPos = Math.min(Math.max(0, rawNewPos), trackWidth);
-        
-        // Обновляем Animated.Value синхронно
-        position.setValue(newPos);
-        currentPositionRef.current = newPos;
+interface PickerCounterProps {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  values: number[];
+  unit: string;
+}
 
-        // Вычисляем новое значение (0-10)
-        const percent = newPos / trackWidth;
-        const rounded = Math.round(percent * 10);
-        const clamped = Math.min(Math.max(0, rounded), 10);
-
-        // Обновляем состояние только если значение изменилось
-        if (clamped !== lastValueRef.current) {
-          lastValueRef.current = clamped;
-          onChange(clamped);
-        }
-      },
-
-      onPanResponderRelease: (_, gesture) => {
-        // Вычисляем финальную позицию
-        const rawNewPos = startPositionRef.current + gesture.dx;
-        const finalPos = Math.min(Math.max(0, rawNewPos), trackWidth);
-        
-        // Вычисляем финальное значение
-        const percent = finalPos / trackWidth;
-        const finalValue = Math.round(percent * 10);
-        const clampedValue = Math.min(Math.max(0, finalValue), 10);
-        
-        // Обновляем ref перед вызовом onChange
-        lastValueRef.current = clampedValue;
-        
-        // Обновляем состояние
-        onChange(clampedValue);
-        
-        // Фиксируем позицию
-        const snapPos = (clampedValue / 10) * trackWidth;
-        currentPositionRef.current = snapPos;
-        position.setValue(snapPos);
-        
-        // Сбрасываем флаг после завершения
-        setTimeout(() => {
-          isDraggingRef.current = false;
-        }, 100);
-      },
-    })
-  ).current;
-
-  const selected = getOption(value);
-  
-  // Интерполяция для ширины заполнения трека — до текущей позиции ползунка,
-  // чтобы конец заливки всегда совпадал с кругом
-  const fillWidth = position.interpolate({
-    inputRange: [0, trackWidth],
-    outputRange: [0, trackWidth],
-    extrapolate: 'clamp',
-  });
-
+const PickerCounter: React.FC<PickerCounterProps> = ({ label, value, onChange, values, unit }) => {
   return (
-    <View style={styles.selectorContainer}>
-      <View style={[styles.emojiSection, { backgroundColor: selected.bg }]}>
-        <Text style={styles.bigEmoji}>{selected.emoji}</Text>
-        <Text style={[styles.emojiLabel, { color: selected.color }]}>{selected.label}</Text>
-        <View style={[styles.valueBadge, { backgroundColor: selected.color }]}>
-          <Text style={styles.emojiValue}>{value}/10</Text>
-        </View>
-      </View>
-
-      <View style={[styles.sliderTrack, { width: trackWidth }]}>
-        <View style={styles.trackBg} />
-        
-        {/* Заполненная часть трека с градиентом */}
-        <Animated.View style={[styles.trackFill, { width: fillWidth }]}>
-          <LinearGradient
-            colors={[selected.color, selected.color + 'DD']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={StyleSheet.absoluteFillObject}
-          />
-        </Animated.View>
-
-        {/* Ползунок */}
-        <Animated.View 
-          style={[
-            styles.thumb, 
-            { 
-              transform: [{ translateX: position }], 
-              borderColor: selected.color,
-              shadowColor: selected.color,
-            }
-          ]} 
-          {...panResponder.panHandlers}
+    <View style={styles.pickerColumn}>
+      <View style={styles.pickerBox}>
+        <Picker
+          selectedValue={value}
+          onValueChange={(v) => onChange(Number(v))}
+          style={styles.picker}
+          itemStyle={styles.pickerItem}
         >
-          <LinearGradient
-            colors={['#FFFFFF', '#F9FAFB']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.thumbGradient}
-          >
-            <View style={[styles.thumbInner, { backgroundColor: selected.color }]} />
-          </LinearGradient>
-        </Animated.View>
+          {values.map(v => (
+            <Picker.Item key={`val-${v}`} label={String(v)} value={v} />
+          ))}
+        </Picker>
       </View>
+      <Text style={styles.pickerUnit}>{unit}</Text>
     </View>
   );
 };
@@ -239,20 +143,51 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
   onShowFireworks,
 }) => {
   const { t } = useLanguage();
-  const [tempSleep, setTempSleep] = useState(sleepQuality);
-  const [tempStress, setTempStress] = useState(stressLevel);
+  
+  // Конвертируем качество сна (0-10) в часы (1-12)
+  const initialSleepHours = useMemo(() => {
+    return Math.round(convertQualityToHours(sleepQuality) * 10) / 10; // Округляем до 0.1
+  }, [sleepQuality]);
+  
+  // Конвертируем качество стресса (0-10) в значение для пикера (0-10)
+  const initialStressValue = useMemo(() => {
+    return Math.round(stressLevel);
+  }, [stressLevel]);
+  
+  const [tempSleepHours, setTempSleepHours] = useState(initialSleepHours);
+  const [tempStressValue, setTempStressValue] = useState(initialStressValue);
   const modalAnimValue = useRef(new Animated.Value(0)).current;
 
-  const SLIDER_WIDTH = windowWidth * 0.8; // Ширина ползунка
-  const SLEEP_OPTIONS = getSleepOptions(t);
-  const STRESS_OPTIONS = getStressOptions(t);
-  const getSleepOption = (v: number) => getOption(v, SLEEP_OPTIONS);
-  const getStressOption = (v: number) => getOption(v, STRESS_OPTIONS);
+  // Эмоджи, которые меняются в зависимости от выбранных значений
+  const sleepEmoji = useMemo(() => getSleepEmoji(tempSleepHours), [tempSleepHours]);
+  const stressEmoji = useMemo(() => getStressEmoji(tempStressValue), [tempStressValue]);
+
+  // Генерируем значения для пикеров
+  const sleepHoursValues = useMemo(() => {
+    const values: number[] = [];
+    // От 1 до 12 часов с шагом 0.5
+    for (let h = 1; h <= 12; h += 0.5) {
+      values.push(Math.round(h * 10) / 10);
+    }
+    return values;
+  }, []);
+
+  const stressValues = useMemo(() => {
+    // От 0 до 10 с шагом 1
+    const values: number[] = [];
+    for (let v = 0; v <= 10; v += 1) {
+      values.push(v);
+    }
+    return values;
+  }, []);
 
   React.useEffect(() => {
     if (visible) {
-      setTempSleep(sleepQuality);
-      setTempStress(stressLevel);
+      // Обновляем значения при открытии модалки
+      const hours = Math.round(convertQualityToHours(sleepQuality) * 10) / 10;
+      setTempSleepHours(hours);
+      setTempStressValue(Math.round(stressLevel));
+      
       Animated.spring(modalAnimValue, {
         toValue: 1,
         tension: 50,
@@ -271,11 +206,16 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
   const modalScale = modalAnimValue.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] });
 
   const handleSave = () => {
+    // Конвертируем часы обратно в качество (0-10)
+    const sleepQualityValue = convertHoursToQuality(tempSleepHours);
+    // Значение стресса уже в формате 0-10
+    const stressValue = tempStressValue;
+    
     // Запускаем фейерверки через callback
     if (onShowFireworks) {
       onShowFireworks();
     }
-    onSave(tempSleep, tempStress);
+    onSave(sleepQualityValue, stressValue);
     onClose();
   };
 
@@ -291,31 +231,47 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <View style={styles.body}>
-            <Text style={styles.sectionTitle}>{t('notes.sleepStressModal.sleepTitle')}</Text>
-            <HorizontalSelector 
-                value={tempSleep} 
-                onChange={setTempSleep} 
-                options={SLEEP_OPTIONS} 
-                getOption={getSleepOption} 
-                sliderWidth={SLIDER_WIDTH}
-            />
+          <ScrollView 
+            style={styles.bodyScroll}
+            contentContainerStyle={styles.body}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Эмоджи сверху */}
+            <View style={styles.emojiHeader}>
+              <View style={styles.emojiContainer}>
+                <Text style={styles.emojiText}>{sleepEmoji}</Text>
+                <Text style={styles.emojiLabel}>{String(t('notes.sleepStressModal.sleepTitle'))}</Text>
+              </View>
+              <View style={styles.emojiContainer}>
+                <Text style={styles.emojiText}>{stressEmoji}</Text>
+                <Text style={styles.emojiLabel}>{String(t('notes.sleepStressModal.stressTitle'))}</Text>
+              </View>
+            </View>
 
-            <Text style={[styles.sectionTitle, { marginTop: 24 }]}>{t('notes.sleepStressModal.stressTitle')}</Text>
-            <HorizontalSelector 
-                value={tempStress} 
-                onChange={setTempStress} 
-                options={STRESS_OPTIONS} 
-                getOption={getStressOption} 
-                sliderWidth={SLIDER_WIDTH}
-            />
+            <View style={styles.pickersRow}>
+              <PickerCounter
+                label={String(t('notes.sleepStressModal.sleepTitle'))}
+                value={tempSleepHours}
+                onChange={setTempSleepHours}
+                values={sleepHoursValues}
+                unit={String(t('notes.sleepStressModal.hours') || 'ч')}
+              />
+
+              <PickerCounter
+                label={String(t('notes.sleepStressModal.stressTitle'))}
+                value={tempStressValue}
+                onChange={setTempStressValue}
+                values={stressValues}
+                unit={String(t('notes.sleepStressModal.outOf10') || 'из 10')}
+              />
+            </View>
 
             <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
               <LinearGradient colors={['#FB923C', COLORS.accent, '#EA580C']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.saveGradient}>
                 <Text style={styles.saveText}>{t('notes.sleepStressModal.save')}</Text>
               </LinearGradient>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </Animated.View>
       </View>
     </Modal>
@@ -334,11 +290,22 @@ const styles = StyleSheet.create({
   card: {
     width: '92%',
     maxWidth: 480,
+    maxHeight: windowHeight * 0.8, // 80% высоты экрана
     backgroundColor: '#FFF',
     borderRadius: 20,
     overflow: 'hidden',
     paddingBottom: 12,
-    ...Platform.select({ ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 18 }, shadowOpacity: 0.18, shadowRadius: 28 }, android: { elevation: 18 } }),
+    ...Platform.select({ 
+      ios: { 
+        shadowColor: '#000', 
+        shadowOffset: { width: 0, height: 18 }, 
+        shadowOpacity: 0.18, 
+        shadowRadius: 28 
+      }, 
+      android: { 
+        elevation: 18,
+      } 
+    }),
   },
   header: {
     flexDirection: 'row',
@@ -367,98 +334,72 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   closeText: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  body: { padding: 24, paddingTop: 20 },
-  sectionTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: COLORS.text,
+  bodyScroll: {
+    flexGrow: 0,
+  },
+  body: { padding: 28, paddingTop: 24 },
+  emojiHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
     marginBottom: 20,
-    letterSpacing: -0.5,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
   },
-  // --- Стили Selector ---
-  selectorContainer: { 
+  emojiContainer: {
     alignItems: 'center', 
-    width: '100%',
-    marginBottom: 12,
+    flex: 1,
   },
-  emojiSection: { 
-    alignItems: 'center', 
-    marginBottom: 24,
-    paddingVertical: 20,
-    paddingHorizontal: 24,
-    borderRadius: 20,
-    width: '100%',
-    gap: 8,
+  emojiText: {
+    fontSize: 56,
+    marginBottom: 10,
   },
-  bigEmoji: { fontSize: 72 },
-  emojiLabel: { fontSize: 20, fontWeight: '900', letterSpacing: -0.5 },
-  valueBadge: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderRadius: 20,
-    marginTop: 4,
+  emojiLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.text,
+    textAlign: 'center',
   },
-  emojiValue: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
-  sliderTrack: {
-    height: 8,
-    borderRadius: 4,
-    position: 'relative',
-    overflow: 'visible',
+  pickersRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 20,
+    marginBottom: 32,
   },
-  trackBg: {
-    position: 'absolute',
-    width: '100%',
-    height: '100%',
-    borderRadius: 4,
-    backgroundColor: '#E5E7EB',
-  },
-  trackFill: {
-    position: 'absolute',
-    height: '100%',
-    borderRadius: 4,
-    left: 0,
-    overflow: 'hidden',
-  },
-  thumb: {
-    position: 'absolute',
-    width: THUMB_SIZE,
-    height: THUMB_SIZE,
-    borderRadius: THUMB_SIZE / 2,
-    borderWidth: 4,
-    marginTop: -(THUMB_SIZE / 2) + 4,
-    marginLeft: -THUMB_SIZE / 2,
+  pickerColumn: {
+    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    ...Platform.select({
-      ios: {
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.25,
-        shadowRadius: 12,
-      },
-      android: {
-        elevation: 8,
-      },
-    }),
   },
-  thumbGradient: {
+  pickerBox: {
     width: '100%',
-    height: '100%',
-    alignItems: 'center',
+    height: 44 * 5,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(17, 24, 39, 0.08)',
+    overflow: 'hidden',
     justifyContent: 'center',
-    borderRadius: THUMB_SIZE / 2,
   },
-  thumbInner: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+  picker: {
+    width: '100%',
+    height: 44 * 5,
+  },
+  pickerItem: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  pickerUnit: {
+    marginTop: 12,
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textLight,
   },
   // --- Стили Save Button ---
   saveButton: {
     borderRadius: 16,
     overflow: 'hidden',
     alignSelf: 'stretch',
-    marginTop: 30, // Увеличенный отступ
+    marginTop: 8,
   },
   saveGradient: {
     paddingVertical: 14,

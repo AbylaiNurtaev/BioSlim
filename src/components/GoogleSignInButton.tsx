@@ -11,7 +11,6 @@ import { apiService } from '../services/api';
 
 WebBrowser.maybeCompleteAuthSession();
 
-// Warm browser for Android
 const useWarmUpBrowser = () => {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -22,18 +21,30 @@ const useWarmUpBrowser = () => {
   }, []);
 };
 
-const GoogleSignInButton = ({ onSuccess, onError, title }) => {
-  const { t } = useLanguage();
+interface GoogleSignInButtonProps {
+  onSuccess?: () => void;
+  onError?: (error: string) => void;
+  title?: string;
+  mode?: 'login' | 'signup' | 'auto'; // 'auto' оставил для совместимости, но лучше использовать login/signup явно
+}
+
+const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({ 
+  onSuccess, 
+  onError, 
+  title, 
+  mode = 'auto' 
+}) => {
+  const { t, language } = useLanguage();
   const { 
     googleSignIn: googleSignInApi, 
     checkEmailByGoogle, 
     setIsNewUserInOnboarding, 
     userData, 
-    registerWithGoogle,
     saveAuthToken,
     loadUserProfile,
     registerDeviceNotifications,
   } = useOnboarding();
+  
   const { startSSOFlow } = useSSO();
   const { getToken } = useAuth();
   const { user } = useUser();
@@ -42,198 +53,239 @@ const GoogleSignInButton = ({ onSuccess, onError, title }) => {
   
   useWarmUpBrowser();
 
-  const buttonTitle = title || t('login.googleSignIn') || 'Войти через Google';
+  // Определяем намерение пользователя
+  const isLoginIntent = mode === 'login';
+  const isSignupIntent = mode === 'signup';
 
-  const handlePress = useCallback(async () => {
-      setIsLoading(true);
+  const getTranslationString = (key: string, fallback: string): string => {
+    const value = t(key);
+    return Array.isArray(value) ? fallback : (value || fallback);
+  };
+
+  const buttonTitle: string =
+    title ||
+    (isSignupIntent
+      ? getTranslationString('signup.googleSignUp', 'Зарегистрироваться через Google')
+      : getTranslationString('login.googleSignIn', 'Войти через Google'));
+
+  // Хелпер для извлечения ID из токена (оставил вашу логику)
+  const extractUserIdFromToken = (clerkToken: string): string | null => {
+    try {
+      const parts = clerkToken.split('.');
+        if (parts.length === 3) {
+        const base64Payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64Payload + '='.repeat((4 - base64Payload.length % 4) % 4);
+          const decoded = atob(padded);
+          const payload = JSON.parse(decoded);
+        return payload.sub || payload.user_id || payload.userId || null;
+      }
+    } catch (e) {
+      console.error('Error decoding token:', e);
+    }
+    return null;
+  };
+
+  // ---------------------------------------------------------------------------
+  // ЛОГИКА ВХОДА (LOGIN)
+  // ---------------------------------------------------------------------------
+  const handleLoginFlow = async (
+    clerkSessionToken: string, 
+    userId: string
+  ) => {
+    console.log('🚀 Handling LOGIN flow');
+
+    const signInResponse = await googleSignInApi({ 
+      idToken: clerkSessionToken,
+      userId: userId,
+      isClerkToken: true 
+    });
+
+    if (!signInResponse.success) {
+      throw new Error(signInResponse.error || 'Ошибка входа');
+    }
+
+    const responseData = signInResponse.data || {};
+    const action = responseData.action;
+    const accountExists = responseData.accountExists || action === 'account_conflict';
+
+    // Обработка конфликта аккаунтов (аккаунт уже существует)
+    // При входе автоматически разрешаем конфликт в пользу существующего аккаунта
+    if (accountExists) {
+      console.log('⚠️ Account conflict detected in login flow - auto-resolving');
       
       try {
-      console.log('🚀 Starting Google Sign-In with Clerk');
-
-      // Шаг 1: Запуск SSO с Google через Clerk
-      const { createdSessionId, setActive } = await startSSOFlow({
-        strategy: 'oauth_google',
-        redirectUrl: AuthSession.makeRedirectUri(),
-      });
-
-      if (!createdSessionId) {
-        console.log('⚠️ User cancelled Google auth');
+        const conflictRes = await apiService.resolveAccountConflict({
+          idToken: clerkSessionToken,
+          isClerkToken: true,
+          userId: userId,
+          useExisting: true,
+        });
+        
+        if (conflictRes.success && conflictRes.data) {
+          // Сохраняем токен и загружаем профиль
+          await saveAuthToken(conflictRes.data.access_token, conflictRes.data.user);
+          await loadUserProfile(conflictRes.data.access_token);
+          
+          try {
+            if (registerDeviceNotifications) await registerDeviceNotifications(language);
+          } catch (e) {
+            console.warn('Failed to register device notifications:', e);
+          }
+          
+          setIsNewUserInOnboarding(false);
+          setIsLoading(false);
+          
+          // Небольшая задержка для гарантии обновления состояния
+          setTimeout(() => {
+            onSuccess?.();
+          }, 100);
+          return;
+        } else {
+          throw new Error(conflictRes.error || 'Не удалось войти');
+        }
+      } catch (e: any) {
+        console.error('Error resolving account conflict:', e);
+        Alert.alert('Ошибка', e.message || 'Не удалось войти');
         setIsLoading(false);
         return;
       }
+    }
 
-      await setActive({ session: createdSessionId });
-      console.log('✅ Clerk session created');
-      
-      // ВАЖНО: Временно устанавливаем флаг, чтобы предотвратить переключение на AuthenticatedStack
-      // Пока мы не знаем, новый ли пользователь, но лучше остаться в OnboardingStack
-      // Флаг будет обновлен после получения ответа от бэкенда
-      setIsNewUserInOnboarding(true);
+    // Если аккаунт не найден или требует регистрации
+    if (action === 'needs_registration' || responseData.isNewUser) {
+      setIsLoading(false);
+      Alert.alert(
+        'Аккаунт не найден',
+        'Пользователь с таким Google аккаунтом не найден. Хотите зарегистрироваться?',
+        [
+          { text: 'Нет', style: 'cancel' },
+          { 
+            text: 'Да, зарегистрироваться', 
+            onPress: () => {
+              // Переключаемся на логику регистрации, но как "новый" пользователь
+              setIsLoading(true);
+              handleSignupFlow(clerkSessionToken, userId, true); 
+            }
+          }
+        ]
+      );
+      return;
+    }
 
-      // Шаг 2: Получаем Clerk session token
-      const clerkSessionToken = await getToken();
-
-      if (!clerkSessionToken || typeof clerkSessionToken !== 'string') {
-        throw new Error('Не удалось получить токен от Clerk');
-      }
-
-      console.log('═══════════════════════════════════════════════════════');
-      console.log('🔑 CLERK SESSION TOKEN');
-    console.log('═══════════════════════════════════════════════════════');
-      console.log('Full token (first 50 chars):', clerkSessionToken.substring(0, 50) + '...');
-      console.log('Token length:', clerkSessionToken.length);
-    console.log('═══════════════════════════════════════════════════════');
-
-      // Шаг 3: Декодируем JWT токен, чтобы получить userId
-      // JWT токен Clerk имеет формат: header.payload.signature
-      // payload содержит sub (subject), который является userId
-      let userId: string | null = null;
+    // Успешный вход
+    if (action === 'logged_in' || responseData.access_token) {
+      await saveAuthToken(responseData.access_token, responseData.user);
+      await loadUserProfile(responseData.access_token);
       
       try {
-        // Декодируем base64 payload из JWT токена
-        const parts = clerkSessionToken.split('.');
-        console.log('Token parts count:', parts.length);
-        
-        if (parts.length === 3) {
-          console.log('Header (first 100 chars):', parts[0].substring(0, 100));
-          console.log('Payload (first 100 chars):', parts[1].substring(0, 100));
-          console.log('Signature (first 50 chars):', parts[2].substring(0, 50));
-          
-          // В React Native используем atob для декодирования base64
-          const base64Payload = parts[1];
-          // Заменяем URL-safe символы на обычные base64
-          const base64 = base64Payload.replace(/-/g, '+').replace(/_/g, '/');
-          // Добавляем padding если нужно
-          const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
-          // Декодируем
-          const decoded = atob(padded);
-          const payload = JSON.parse(decoded);
-          
-          console.log('═══════════════════════════════════════════════════════');
-          console.log('📋 DECODED PAYLOAD');
-          console.log('═══════════════════════════════════════════════════════');
-          console.log('Full payload:', JSON.stringify(payload, null, 2));
-          console.log('Payload keys:', Object.keys(payload));
-          console.log('sub:', payload.sub);
-          console.log('user_id:', payload.user_id);
-          console.log('userId:', payload.userId);
-          console.log('═══════════════════════════════════════════════════════');
-          
-          userId = payload.sub || payload.user_id || payload.userId || null;
-          console.log('✅ Extracted userId from token:', userId);
-        } else {
-          console.error('❌ Invalid JWT format - expected 3 parts, got:', parts.length);
-        }
-      } catch (decodeError) {
-        console.error('═══════════════════════════════════════════════════════');
-        console.error('❌ ERROR DECODING TOKEN');
-        console.error('Error:', decodeError);
-        console.error('Error message:', decodeError instanceof Error ? decodeError.message : String(decodeError));
-        console.error('═══════════════════════════════════════════════════════');
-      }
+        if (registerDeviceNotifications) await registerDeviceNotifications(language);
+      } catch (e) { console.warn(e); }
 
-      // Если не удалось получить userId из токена, пробуем через user
-      if (!userId) {
-        let attempts = 0;
-        const maxAttempts = 10;
+      setIsNewUserInOnboarding(false); // Явно говорим, что это не онбординг
+      setIsLoading(false);
+      
+      // Небольшая задержка для гарантии обновления состояния
+      setTimeout(() => {
+        onSuccess?.();
+      }, 100);
+    } else {
+      // Если action не распознан, сбрасываем загрузку
+      console.warn('Unknown action in login flow:', action);
+      setIsLoading(false);
+    }
+  };
 
-        while (!userId && attempts < maxAttempts) {
-          if (user?.id) {
-            userId = user.id;
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, 300));
-          attempts++;
-        }
+  // ---------------------------------------------------------------------------
+  // ЛОГИКА РЕГИСТРАЦИИ (SIGNUP)
+  // ---------------------------------------------------------------------------
+  const handleSignupFlow = async (
+    clerkSessionToken: string, 
+    userId: string,
+    forceNew: boolean = false // Если true, значит пришли из Login Flow
+  ) => {
+    console.log('🚀 Handling SIGNUP flow');
 
-        // Если все еще нет userId, пытаемся принудительно обновить user
-        if (!userId && user) {
-          try {
-            await user.reload();
-            await new Promise(resolve => setTimeout(resolve, 500));
-            if (user.id) {
-              userId = user.id;
+    // 1. Проверяем, заполнил ли пользователь данные онбординга (Рост, Вес и т.д.)
+    // Это ключевой момент, чтобы избежать цикла редиректов
+    const hasOnboardingData = userData?.name && userData?.goal && userData?.height;
+
+    // Сначала стучимся на бэкенд проверить статус (конфликты и т.д.)
+    const signInResponse = await googleSignInApi({ 
+      idToken: clerkSessionToken,
+      userId: userId,
+      isClerkToken: true 
+    });
+
+    const responseData = signInResponse.data || {};
+    const accountExists = responseData.accountExists || responseData.action === 'account_conflict';
+
+    // СЦЕНАРИЙ: Аккаунт уже существует
+    if (accountExists) {
+        setIsLoading(false);
+        Alert.alert(
+          'Аккаунт уже существует',
+        'Этот Google аккаунт уже привязан к профилю. Войти в него?',
+          [
+            { text: 'Отмена', style: 'cancel' },
+            {
+                text: 'Войти',
+              onPress: async () => {
+                setIsLoading(true);
+                
+                // Если mode === 'signup', вызываем onSuccess для навигации на экран загрузки
+                if (isSignupIntent) {
+                  // Вызываем onSuccess, чтобы SignUpScreen мог навигировать на экран загрузки
+                  onSuccess?.();
+                }
+                
+                    // Разрешаем конфликт в пользу существующего
+                try {
+                        const conflictRes = await apiService.resolveAccountConflict({
+                            idToken: clerkSessionToken,
+                    isClerkToken: true,
+                            userId: userId,
+                    useExisting: true,
+                  });
+                        if (conflictRes.success && conflictRes.data) {
+                            // Сохраняем токен асинхронно
+                            saveAuthToken(conflictRes.data.access_token, conflictRes.data.user).then(() => {
+                              loadUserProfile(conflictRes.data.access_token).then(() => {
+                                setIsNewUserInOnboarding(false);
+                                // НЕ вызываем onSuccess при mode="signup" - навигация уже произошла
+                                if (!isSignupIntent) {
+                                  onSuccess?.();
+                                }
+                              });
+                            });
+                        }
+                    } catch (e) {
+                        Alert.alert('Ошибка', 'Не удалось войти');
+                        setIsLoading(false);
+                    }
+                }
             }
-          } catch (reloadError) {
-            console.error('Error reloading user:', reloadError);
-          }
-        }
+        ]
+        );
+        return;
       }
 
-      if (!userId) {
-        // Если все еще нет userId, отправляем только токен - бэкенд сам получит userId
-        console.log('⚠️ userId not found, sending token only - backend will extract userId');
-      } else {
-        console.log('✅ userId:', userId);
+    // СЦЕНАРИЙ: Завершение регистрации (данные опроса есть)
+    // Мы находимся в конце опроса и нажали "Зарегистрироваться через Google"
+    if (hasOnboardingData && !forceNew) {
+      console.log('✅ Onboarding data found. Registering immediately.');
+      
+      setIsLoading(false);
+      
+      // Если mode === 'signup', вызываем onSuccess для навигации на экран загрузки
+      if (isSignupIntent) {
+        // Вызываем onSuccess - теперь все экраны в одном стеке, навигация должна работать
+        onSuccess?.();
       }
-
-      // Шаг 4: Отправляем Clerk session token и userId на бэкенд
-      // Бэкенд должен использовать Clerk Backend API для получения Google ID Token
-      // и верификации пользователя
-      const requestPayload = { 
-        idToken: clerkSessionToken,
-        userId: userId || undefined,
-        isClerkToken: true // Флаг для бэкенда, что это Clerk token
-      };
       
-      console.log('═══════════════════════════════════════════════════════');
-      console.log('📤 PAYLOAD TO googleSignInApi');
-          console.log('═══════════════════════════════════════════════════════');
-      console.log('Payload:', JSON.stringify(requestPayload, null, 2));
-      console.log('userId type:', typeof requestPayload.userId);
-      console.log('userId value:', requestPayload.userId);
-          console.log('═══════════════════════════════════════════════════════');
+      const onboardingToken = responseData.access_token || responseData.idToken || clerkSessionToken;
       
-      const signInResponse = await googleSignInApi(requestPayload);
-
-      if (!signInResponse.success) {
-        throw new Error(signInResponse.error || 'Ошибка входа/регистрации на бэкенде');
-      }
-
-      // Шаг 4: Обработка ответа бэкенда
-      const responseData = signInResponse.data || {};
-      const isNewUser = responseData.isNewUser === true || responseData.isNewUser === 'true' || responseData.requiresOnboarding === true;
-      
-      // ВАЖНО: Если это новый пользователь, флаг isNewUserInOnboarding уже установлен в googleSignIn
-      // Но нужно убедиться, что он установлен ДО навигации
-      
-      console.log('📋 Response data:', JSON.stringify(responseData, null, 2));
-      console.log('🆕 isNewUser:', isNewUser);
-
-      if (isNewUser) {
-        console.log('🆕 New user detected → checking if onboarding is already completed');
-        
-        // Проверяем, заполнены ли данные опроса (пользователь уже прошел опрос)
-        const hasCompletedOnboarding = userData?.name && 
-          userData?.height && 
-          userData?.weight && 
-          userData?.goal && 
-          userData?.speed && 
-          userData?.dietType;
-        
-        console.log('📋 Onboarding data check:', {
-          hasCompletedOnboarding,
-          hasName: !!userData?.name,
-          hasHeight: !!userData?.height,
-          hasWeight: !!userData?.weight,
-          hasGoal: !!userData?.goal,
-          hasSpeed: !!userData?.speed,
-          hasDietType: !!userData?.dietType,
-        });
-        
-        if (hasCompletedOnboarding) {
-          // Пользователь уже прошел опрос - сразу регистрируем с этими данными
-          console.log('✅ Onboarding already completed → registering immediately with Google');
-          
-          // Проверяем, есть ли access_token в ответе (onboarding token)
-          const onboardingToken = responseData.access_token;
-          
-          if (!onboardingToken) {
-            throw new Error('Не получен токен для завершения регистрации');
-          }
-          
-          // Подготавливаем данные опроса
-          const onboardingData: any = {
+      // Формируем чистый объект данных
+      const finalOnboardingData: any = {
             name: userData.name,
             gender: userData.gender,
             activityLevel: userData.activityLevel,
@@ -242,127 +294,247 @@ const GoogleSignInButton = ({ onSuccess, onError, title }) => {
             weight: userData.weight,
             goal: userData.goal,
             targetWeight: userData.targetWeight,
-            speed: userData.speed,
             dietType: userData.dietType,
             weightFluctuation: userData.weightFluctuation,
             useManualCalories: userData.useManualCalories || false,
-            manualDailyCalories: userData.manualDailyCalories || undefined,
-          };
-          
-          // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
-          Object.keys(onboardingData).forEach(key => {
-            if (key === 'useManualCalories') {
-              // Сохраняем useManualCalories всегда
-              return;
-            }
-            if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
-              // Сохраняем manualDailyCalories только если useManualCalories = true
-              return;
-            }
-            if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
-              delete onboardingData[key];
-            }
-          });
-          
-          // Если useManualCalories = false, удаляем manualDailyCalories
-          if (!onboardingData.useManualCalories && onboardingData.manualDailyCalories) {
-            delete onboardingData.manualDailyCalories;
-          }
-          
-          // Сразу вызываем completeOnboarding с токеном из ответа
-          console.log('📝 Completing onboarding with token from response...');
+      };
+
+      if (userData.useManualCalories && userData.manualDailyCalories) {
+        finalOnboardingData.manualDailyCalories = userData.manualDailyCalories;
+      }
+
+      try {
           const completeResponse = await apiService.completeOnboarding(
             onboardingToken,
-            onboardingData
+            finalOnboardingData
           );
           
           if (completeResponse.success && completeResponse.data) {
-            // Сохраняем токен и данные пользователя
-            await saveAuthToken(completeResponse.data.access_token, completeResponse.data.user);
-            await loadUserProfile(completeResponse.data.access_token);
+            // Сохраняем токен асинхронно
+            saveAuthToken(completeResponse.data.access_token, completeResponse.data.user).then(() => {
+              loadUserProfile(completeResponse.data.access_token).then(() => {
+                try {
+                  if (registerDeviceNotifications) registerDeviceNotifications(language);
+                } catch (e) {}
+                // Устанавливаем флаг только после полного сохранения
+                setIsNewUserInOnboarding(false);
+              });
+            });
             
-            // Регистрация уведомлений - не критично, не блокируем переход на главный экран
-            try {
-              if (registerDeviceNotifications) {
-                await registerDeviceNotifications();
-              }
-            } catch (notificationError) {
-              console.warn('⚠️ Failed to register device notifications (non-critical):', notificationError);
-              // Не прерываем процесс - регистрация прошла успешно
+            // НЕ вызываем onSuccess при mode="signup" - навигация уже произошла на GoogleSignUpLoading
+            if (!isSignupIntent) {
+              setIsNewUserInOnboarding(false);
+              setIsLoading(false);
+              onSuccess?.();
             }
-            
-            console.log('✅ Registration completed → navigating to Main');
-            setIsNewUserInOnboarding(false);
-            setIsLoading(false);
-            // App.js автоматически переключится на AuthenticatedStack
-            onSuccess?.();
-            return;
           } else {
-            throw new Error(completeResponse.error || 'Ошибка завершения регистрации');
-          }
-        } else {
-          // Пользователь еще не прошел опрос - отправляем на опрос
-          console.log('📝 Onboarding not completed → navigating to Onboarding');
-          
-          // Получаем email от Clerk user для сохранения
-          let userEmail = '';
-          if (user?.emailAddresses && user.emailAddresses.length > 0) {
-            userEmail = user.emailAddresses[0].emailAddress;
-          } else if (user?.primaryEmailAddress) {
-            userEmail = user.primaryEmailAddress.emailAddress;
-          } else if (responseData.user?.email) {
-            userEmail = responseData.user.email;
+            throw new Error(completeResponse.error || 'Ошибка сохранения данных');
+        }
+      } catch (err) {
+          setIsLoading(false);
+          Alert.alert('Ошибка', 'Не удалось завершить регистрацию');
+      }
+            return;
           }
           
-          // Сохраняем данные Google для последующей регистрации после опроса
-          // Это также устанавливает isNewUserInOnboarding = true, что предотвратит переключение на AuthenticatedStack
-          if (userEmail && checkEmailByGoogle) {
-            // Безопасно получаем имя из разных источников
-            let userName = '';
-            if (user) {
-              const firstName = user.firstName || '';
-              const lastName = user.lastName || '';
-              userName = `${firstName} ${lastName}`.trim();
-            }
-            if (!userName && responseData.user?.name) {
-              userName = responseData.user.name;
-            }
-            
-            // Сохраняем токен, email и userId для последующей регистрации
-            await checkEmailByGoogle(clerkSessionToken, userEmail, {
-              name: userName,
-              userId: userId, // Сохраняем userId для последующей регистрации
+    // СЦЕНАРИЙ: Начало регистрации (данных нет)
+    // Пользователь нажал "Регистрация" на стартовом экране
+    console.log('🆕 No onboarding data.');
+    
+    // Если mode === 'signup', обрабатываем регистрацию нового пользователя
+    if (isSignupIntent) {
+      console.log('🚫 Signup mode: handling new user registration');
+      
+      setIsLoading(false);
+      
+      // ВАЖНО: Вызываем onSuccess ПЕРВЫМ ДЕЛОМ, чтобы навигация на экран загрузки произошла
+      // ДО того, как начнется сохранение токена и App.js переключит стек
+      onSuccess?.();
+      
+      // Проверяем action из ответа бэкенда
+      const action = responseData.action;
+      
+      // Если бэкенд говорит, что нужна регистрация (новый пользователь)
+      if (action === 'needs_registration' || responseData.isNewUser) {
+        console.log('📝 New user detected, completing registration with minimal data');
+        
+        // Для нового пользователя нужно вызвать completeOnboarding с минимальными данными
+        // Используем данные из profile, если они есть
+        const profile = responseData.profile || {};
+        const minimalOnboardingData: any = {
+          phone: '', // Обязательное поле, но для Google регистрации не используется
+          name: profile.displayName || profile.firstName || 'Пользователь',
+          gender: 'male', // По умолчанию
+          height: '170', // По умолчанию
+          weight: '70', // По умолчанию
+          goal: 'maintain', // По умолчанию
+          activityLevel: 'moderate', // По умолчанию
+          dietType: 'balanced', // По умолчанию
+        };
+        
+        // Вызываем completeOnboarding асинхронно
+        // Используем формат с объектом payload
+        const idToken = responseData.idToken || clerkSessionToken;
+        const payload = {
+          idToken: idToken,
+          isClerkToken: true,
+          userId: userId,
+          onboardingData: minimalOnboardingData,
+        };
+        
+        // НЕ устанавливаем setIsNewUserInOnboarding(false) сразу
+        // Это предотвратит раннее переключение стека в App.js
+        // Флаг установится только после сохранения токена
+        
+        // Вызываем completeOnboarding асинхронно
+        apiService.completeOnboarding(payload).then((completeResponse) => {
+          if (completeResponse.success && completeResponse.data) {
+            // Сохраняем токен после завершения регистрации
+            saveAuthToken(completeResponse.data.access_token, completeResponse.data.user).then(() => {
+              loadUserProfile(completeResponse.data.access_token).then(() => {
+                try {
+                  if (registerDeviceNotifications) registerDeviceNotifications(language);
+                } catch (e) {
+                  console.warn('Failed to register device notifications:', e);
+                }
+                // Устанавливаем флаг только после полного сохранения
+                setIsNewUserInOnboarding(false);
+              });
             });
           }
-          
-          setIsLoading(false);
-          // НЕ вызываем onSuccess для новых пользователей
-          // Ждем немного, чтобы флаг isNewUserInOnboarding успел обновиться в App.js
-          // и приложение осталось в OnboardingStack
-          await new Promise(resolve => setTimeout(resolve, 100));
-          
-          // Используем простую навигацию, так как isNewUserInOnboarding уже установлен
-          // и мы останемся в OnboardingStack
-          navigation.navigate('Name' as never);
-          return; // Выходим из функции, не вызывая onSuccess
-        }
-      } else {
-        console.log('🔐 Existing user logged in successfully');
-        // Сбрасываем флаг, так как это существующий пользователь
-        setIsNewUserInOnboarding(false);
-        setIsLoading(false);
-        onSuccess?.();
+        }).catch((error) => {
+          console.error('Error completing onboarding:', error);
+        });
+        
+        // НЕ вызываем onSuccess - навигация уже произошла на GoogleSignUpLoading
+        return;
       }
+      
+      // Если action === 'registered' или 'logged_in' - пользователь уже зарегистрирован
+      if (action === 'registered' || action === 'logged_in' || responseData.access_token) {
+        console.log('✅ User already registered, saving token');
+        
+        // onSuccess уже вызван выше, навигация на экран загрузки должна произойти
+        
+        // Сохраняем токен из ответа API в фоне
+        const accessToken = responseData.access_token;
+        if (accessToken && responseData.user) {
+          // НЕ устанавливаем setIsNewUserInOnboarding(false) сразу
+          // Это предотвратит раннее переключение стека в App.js
+          saveAuthToken(accessToken, responseData.user).then(() => {
+            loadUserProfile(accessToken).then(() => {
+              try {
+                if (registerDeviceNotifications) registerDeviceNotifications(language);
+              } catch (e) {
+                console.warn('Failed to register device notifications:', e);
+              }
+              // Устанавливаем флаг только после полного сохранения
+              setIsNewUserInOnboarding(false);
+            });
+          });
+        } else {
+          // Если токена нет, все равно устанавливаем флаг
+          setIsNewUserInOnboarding(false);
+        }
+        
+        return;
+      }
+    }
+    
+    console.log('Redirecting to Name screen.');
+    
+    // Сохраняем временные данные от Google в контекст, чтобы подставить их в поля
+    const email = responseData.profile?.email || user?.primaryEmailAddress?.emailAddress;
+    const name = responseData.profile?.displayName || user?.fullName;
+    
+    if (email && checkEmailByGoogle) {
+        await checkEmailByGoogle(responseData.idToken || clerkSessionToken, email, {
+            name: name || '',
+            userId: userId,
+            onboardingToken: responseData.idToken,
+            provider: 'google'
+        });
+    }
+
+    // ВАЖНО: Ставим true, чтобы навигация пустила в стэк онбординга
+        setIsNewUserInOnboarding(true);
+        setIsLoading(false);
+    
+    // Ждем, чтобы App.js успел переключить стек на OnboardingStack
+    // Затем навигируем на Name (не вызываем onSuccess, т.к. делаем навигацию вручную)
+        setTimeout(() => {
+          try {
+            // @ts-ignore - мы уверены что Name есть в OnboardingStack
+            navigation.navigate('Name' as never);
+            console.log('Navigation to Name 1');
+          } catch (e) {
+            console.error('Navigation error:', e);
+            // Если навигация не удалась, попробуем еще раз через небольшую задержку
+            setTimeout(() => {
+              try {
+                // @ts-ignore
+                navigation.navigate('Name' as never);
+                console.log('Navigation to Name 2');
+                } catch (e2) {
+                    console.error('Navigation retry failed:', e2);
+                }
+            }, 200);
+        }
+    }, 150);
+  };
+
+
+  // ---------------------------------------------------------------------------
+  // ОБРАБОТЧИК НАЖАТИЯ
+  // ---------------------------------------------------------------------------
+  const handlePress = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      // 1. Clerk SSO Flow
+      const { createdSessionId, setActive } = await startSSOFlow({
+        strategy: 'oauth_google',
+        redirectUrl: AuthSession.makeRedirectUri(),
+      });
+
+      if (!createdSessionId) {
+        console.log('User cancelled');
+              setIsLoading(false);
+              return;
+            }
+            
+      await setActive({ session: createdSessionId });
+      const clerkSessionToken = await getToken();
+      
+      if (!clerkSessionToken || typeof clerkSessionToken !== 'string') {
+        throw new Error('No token from Clerk');
+      }
+
+      // 2. Получаем UserId
+      let userId = extractUserIdFromToken(clerkSessionToken);
+      if (!userId && user?.id) userId = user.id;
+
+      if (!userId) {
+        // Крайний случай, ждем прогрузки юзера
+        await new Promise(r => setTimeout(r, 500));
+        if (user?.id) userId = user.id;
+      }
+
+      // 3. Разветвление логики
+      if (isLoginIntent) {
+        await handleLoginFlow(clerkSessionToken, userId || '');
+      } else {
+        // isSignupIntent или auto
+        await handleSignupFlow(clerkSessionToken, userId || '');
+      }
+
     } catch (error) {
       setIsLoading(false);
-
-      const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
-      console.error('Google Sign-In Error:', errorMessage, error);
-
-      Alert.alert('Ошибка', errorMessage);
-      onError?.(errorMessage);
+      const msg = error instanceof Error ? error.message : 'Ошибка авторизации';
+      console.error('Google Auth Error:', msg);
+      Alert.alert('Ошибка', msg);
+      onError?.(msg);
     }
-  }, [startSSOFlow, getToken, user, navigation, googleSignInApi, onSuccess, onError]);
+  }, [isLoginIntent, startSSOFlow, getToken, user, userData]);
 
   if (isLoading) {
     return (

@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { CommonActions } from '@react-navigation/native';
 import AuthInput from '../components/AuthInput';
 import BackButton from '../components/BackButton';
 import GoogleSignInButton from '../components/GoogleSignInButton';
+import AppleSignInButton from '../components/AppleSignInButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -74,7 +76,6 @@ const SignUpScreen = ({ navigation }: any) => {
       weight: userData.weight,
       goal: userData.goal,
       targetWeight: userData.targetWeight,
-      speed: userData.speed,
       dietType: userData.dietType,
       weightFluctuation: userData.weightFluctuation,
     };
@@ -209,13 +210,56 @@ const SignUpScreen = ({ navigation }: any) => {
 
             <GoogleSignInButton
               title={t('signup.googleSignUp') as string || 'Зарегистрироваться через Google'}
+              mode="signup"
               onSuccess={() => {
-                navigation.reset({
-                  index: 0,
-                  routes: [{ name: 'Main' }],
-                });
+                console.log('🚀 SignUpScreen onSuccess called - navigating to GoogleSignUpLoading');
+                // Теперь все экраны в одном стеке, навигация должна работать без проблем
+                try {
+                  navigation.navigate('GoogleSignUpLoading' as never);
+                  console.log('✅ Navigation to GoogleSignUpLoading successful');
+                } catch (e) {
+                  console.error('❌ Navigation error:', e);
+                  // Fallback через dispatch
+                  try {
+                    navigation.dispatch(
+                      CommonActions.navigate({
+                        name: 'GoogleSignUpLoading',
+                      })
+                    );
+                    console.log('✅ Navigation via dispatch successful');
+                  } catch (e2) {
+                    console.error('❌ Dispatch navigation error:', e2);
+                  }
+                }
               }}
+              onError={() => {}}
             />
+
+            {Platform.OS === 'ios' && (
+              <AppleSignInButton
+                title={String(t('signup.appleSignUp'))}
+                onSuccess={() => {
+                  console.log('✅ Apple signup successful - navigating to GoogleSignUpLoading');
+                  try {
+                    // Навигируем на экран загрузки, чтобы загрузить все данные
+                    navigation.navigate('GoogleSignUpLoading' as never);
+                  } catch (error) {
+                    console.error('Navigation error:', error);
+                    // Fallback: пробуем через dispatch
+                    try {
+                      navigation.dispatch(
+                        CommonActions.navigate({
+                          name: 'GoogleSignUpLoading',
+                        })
+                      );
+                    } catch (e) {
+                      console.error('Fallback navigation failed:', e);
+                    }
+                  }
+                }}
+                onError={() => {}}
+              />
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

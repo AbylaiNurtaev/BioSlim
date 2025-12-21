@@ -19,7 +19,7 @@ const NameScreen = ({ navigation }) => {
 
   const handleNext = () => {
     updateUserData('name', name);
-    navigation.navigate('Gender');
+    navigation.navigate('NiceToMeetYou', { name });
   };
 
   const showButton = isFocused || name;
@@ -27,9 +27,15 @@ const NameScreen = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.container}>
       <NavBar
-        onBack={() => navigation.goBack()}
+        onBack={() => {
+          if (navigation?.canGoBack?.() && navigation.canGoBack()) {
+            navigation.goBack();
+            return;
+          }
+          navigation.navigate('ReturningUser');
+        }}
         currentStep={1}
-        totalSteps={10}
+        totalSteps={9}
       />
       
       <KeyboardAvoidingView 
