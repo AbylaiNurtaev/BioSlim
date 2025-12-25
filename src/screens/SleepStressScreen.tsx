@@ -2,15 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import Slider from '@react-native-community/slider';
+import { Slider } from '@miblanchard/react-native-slider';
 import BackButton from '../components/BackButton';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { apiService } from '../services/api';
 
 const getTodayDate = () => {
-  const today = new Date();
-  return today.toISOString().split('T')[0]; // YYYY-MM-DD
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 };
 
 const SleepStressScreen = ({ navigation, route }: any) => {
@@ -234,15 +237,17 @@ const SleepStressScreen = ({ navigation, route }: any) => {
               </View>
 
               <Slider
-                style={styles.slider}
+                containerStyle={styles.slider}
                 minimumValue={3}
                 maximumValue={12}
                 step={0.5}
                 value={sleepHours}
-                onValueChange={setSleepHours}
+                onValueChange={(value) => setSleepHours(Array.isArray(value) ? value[0] : value)}
                 minimumTrackTintColor={COLORS.primary}
                 maximumTrackTintColor="#E5E7EB"
                 thumbTintColor={COLORS.primary}
+                trackStyle={styles.sliderTrack}
+                thumbStyle={styles.sliderThumb}
               />
 
               <View style={styles.scaleLabels}>
@@ -269,15 +274,17 @@ const SleepStressScreen = ({ navigation, route }: any) => {
               </View>
 
               <Slider
-                style={styles.slider}
+                containerStyle={styles.slider}
                 minimumValue={1}
                 maximumValue={10}
                 step={1}
                 value={stressLevel}
-                onValueChange={setStressLevel}
+                onValueChange={(value) => setStressLevel(Array.isArray(value) ? value[0] : value)}
                 minimumTrackTintColor={COLORS.primary}
                 maximumTrackTintColor="#E5E7EB"
                 thumbTintColor={COLORS.primary}
+                trackStyle={styles.sliderTrack}
+                thumbStyle={styles.sliderThumb}
               />
 
               <View style={styles.scaleLabels}>
@@ -430,6 +437,21 @@ const styles = StyleSheet.create({
   slider: {
     width: '100%',
     height: 40,
+  },
+  sliderTrack: {
+    height: 6,
+    borderRadius: 3,
+  },
+  sliderThumb: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
   scaleLabels: {
     flexDirection: 'row',

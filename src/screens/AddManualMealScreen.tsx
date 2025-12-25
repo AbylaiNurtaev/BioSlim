@@ -7,14 +7,33 @@ import { COLORS } from '../constants/colors';
 import { apiService, MealType } from '../services/api';
 import { useOnboarding } from '../context/OnboardingContext';
 import { getMealTypeByTime, isValidMealType } from '../utils/mealType';
+import { useLanguage } from '../context/LanguageContext';
 
 const AddManualMealScreen = ({ navigation, route }: any) => {
-  const { authToken } = useOnboarding();
+  const { authToken, userProfile } = useOnboarding();
+  const { t, language } = useLanguage();
   const [description, setDescription] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const routeMealType = route?.params?.mealType;
   const mealType: MealType = isValidMealType(routeMealType) ? routeMealType : getMealTypeByTime();
-  const selectedDate = route?.params?.date || new Date().toISOString().split('T')[0];
+  
+  // Используем локальную дату вместо UTC для корректной работы в разных часовых поясах
+  const getLocalDateString = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  
+  const selectedDate = route?.params?.date || getLocalDateString();
+  
+  // Определяем цвета кнопки по полу
+  const gender = userProfile?.gender || 'мужской';
+  const isMale = gender === 'мужской' || gender === 'male';
+  const buttonGradientColors = isMale 
+    ? ['#F97316', '#EA580C'] as const // Оранжевый для мужчин
+    : ['#EC4899', '#DB2777'] as const; // Розовый для женщин
   
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -42,34 +61,28 @@ const AddManualMealScreen = ({ navigation, route }: any) => {
   }, [isAnalyzing]);
 
   // Примеры для быстрого выбора
-  const quickExamples = [
-    '🍳 Яичница из 3-х яиц',
-    '🥗 Греческий салат',
-    '🍗 Куриная грудка 200г',
-    '🍚 Рис с овощами',
-    '🥤 Протеиновый коктейль',
-  ];
+  const quickExamples = t('addManualMeal.examples') as string[];
 
   const handleAnalyze = async () => {
     if (!description.trim()) {
-      Alert.alert('Ошибка', 'Введите описание блюда');
+      Alert.alert(t('foodAnalysis.error') as string, t('addManualMeal.errorDescription') as string);
       return;
     }
 
     if (!authToken) {
-      Alert.alert('Ошибка', 'Необходимо войти в систему');
+      Alert.alert(t('foodAnalysis.error') as string, t('addManualMeal.errorLogin') as string);
       return;
     }
 
     setIsAnalyzing(true);
 
     try {
-      const result = await apiService.analyzeFoodText(authToken, description.trim());
+      const result = await apiService.analyzeFoodText(authToken, description.trim(), language);
       
       setIsAnalyzing(false);
 
       if (result.success && result.data) {
-        const foodData = result.data.data || result.data;
+        const foodData = (result.data as any)?.data || result.data;
         
         // Переходим на экран с результатами (без изображения)
         navigation.navigate('FoodAnalysis', {
@@ -80,13 +93,13 @@ const AddManualMealScreen = ({ navigation, route }: any) => {
         });
       } else {
         Alert.alert(
-          'Ошибка анализа',
-          result.error || 'Не удалось проанализировать описание. Попробуйте уточнить детали.'
+          t('foodAnalysis.error') as string,
+          result.error || (t('addManualMeal.errorAnalyze') as string)
         );
       }
     } catch (error: any) {
       setIsAnalyzing(false);
-      Alert.alert('Ошибка', 'Произошла ошибка при анализе');
+      Alert.alert(t('foodAnalysis.error') as string, t('foodAnalysis.analysisError') as string);
       console.error('Text analysis error:', error);
     }
   };
@@ -123,38 +136,32 @@ const AddManualMealScreen = ({ navigation, route }: any) => {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <BackButton onPress={() => navigation.goBack()} />
+          <View style={styles.backButtonContainer}>
+            <BackButton onPress={() => navigation.goBack()} />
+          </View>
           
           <View style={styles.content}>
             {/* Заголовок */}
             <View style={styles.header}>
-              <Animated.Text 
-                style={[
-                  styles.emoji,
-                  isAnalyzing && { transform: [{ scale: pulseAnim }] }
-                ]}
-              >
-                {isAnalyzing ? '🤖' : '✍️'}
-              </Animated.Text>
               <Text style={styles.title}>
-                {isAnalyzing ? 'Анализируем...' : 'Опишите блюдо'}
+                {isAnalyzing ? t('addManualMeal.analyzing') : t('addManualMeal.title')}
               </Text>
               <Text style={styles.subtitle}>
                 {isAnalyzing 
-                  ? 'ИИ определяет калории и нутриенты' 
-                  : 'Введите название и вес блюда для точного расчёта'}
+                  ? t('addManualMeal.analyzingSubtitle') 
+                  : t('addManualMeal.subtitle')}
               </Text>
             </View>
 
             {/* Поле ввода */}
             <View style={styles.inputContainer}>
               <View style={styles.inputLabelRow}>
-                <Text style={styles.inputLabel}>Что вы съели?</Text>
+                <Text style={styles.inputLabel}>{t('addManualMeal.inputLabel')}</Text>
                 <Text style={styles.characterCount}>{description.length}/100</Text>
               </View>
               <TextInput
                 style={styles.input}
-                placeholder="Например: яичница из 3-х яиц"
+                placeholder={t('addManualMeal.placeholder') as string}
                 placeholderTextColor={COLORS.textLight}
                 value={description}
                 onChangeText={setDescription}
@@ -167,37 +174,40 @@ const AddManualMealScreen = ({ navigation, route }: any) => {
             </View>
 
             {/* Быстрые примеры */}
-            {!isAnalyzing && (
-              <View style={styles.examplesSection}>
-                <Text style={styles.examplesTitle}>Или выберите пример:</Text>
-                <View style={styles.examplesGrid}>
-                  {quickExamples.map((example, index) => (
-                    <TouchableOpacity
-                      key={index}
-                      style={styles.exampleChip}
-                      onPress={() => handleQuickExample(example)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.exampleText}>{example}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+            <View style={styles.examplesSection}>
+              <Text style={styles.examplesTitle}>{t('addManualMeal.examplesTitle')}</Text>
+              <View style={styles.examplesGrid}>
+                {quickExamples.map((example, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    style={styles.exampleChip}
+                    onPress={() => handleQuickExample(example)}
+                    activeOpacity={0.7}
+                    disabled={isAnalyzing}
+                  >
+                    <Text style={styles.exampleText}>{example}</Text>
+                  </TouchableOpacity>
+                ))}
               </View>
-            )}
+            </View>
 
             {/* Советы */}
-            {!isAnalyzing && (
-              <View style={styles.tipsCard}>
-                <Text style={styles.tipsTitle}>💡 Для лучшего результата:</Text>
-                <Text style={styles.tip}>• Укажите вес или количество (например, "200г", "2 шт")</Text>
-                <Text style={styles.tip}>• Опишите способ приготовления (жареное, вареное)</Text>
-                <Text style={styles.tip}>• Добавьте основные ингредиенты</Text>
-              </View>
-            )}
+            <View style={styles.tipsCard}>
+              <Text style={styles.tipsTitle}>{t('addManualMeal.tipsTitle')}</Text>
+              <Text style={styles.tip}>• {t('addManualMeal.tip1')}</Text>
+              <Text style={styles.tip}>• {t('addManualMeal.tip2')}</Text>
+              <Text style={styles.tip}>• {t('addManualMeal.tip3')}</Text>
+            </View>
 
             {/* Кнопка анализа */}
             <TouchableOpacity
-              style={[styles.analyzeButton, isAnalyzing && styles.analyzeButtonDisabled]}
+              style={[
+                styles.analyzeButton, 
+                isAnalyzing && styles.analyzeButtonDisabled,
+                description.trim() && {
+                  shadowColor: isMale ? '#F97316' : '#EC4899',
+                }
+              ]}
               onPress={handleAnalyze}
               disabled={isAnalyzing || !description.trim()}
               activeOpacity={0.8}
@@ -206,16 +216,18 @@ const AddManualMealScreen = ({ navigation, route }: any) => {
                 colors={isAnalyzing 
                   ? ['#9CA3AF', '#6B7280'] 
                   : description.trim() 
-                    ? ['#10B981', '#059669']
-                    : ['#E5E7EB', '#D1D5DB']
+                  ? buttonGradientColors
+                  : ['#E5E7EB', '#D1D5DB']
                 }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={styles.analyzeGradient}
               >
                 <Text style={[
                   styles.analyzeButtonText,
                   (!description.trim() && !isAnalyzing) && styles.analyzeButtonTextDisabled
                 ]}>
-                  {isAnalyzing ? '⏳ Анализируем...' : '✨ Проанализировать'}
+                  {isAnalyzing ? t('addManualMeal.analyzing') : t('addManualMeal.analyze')}
                 </Text>
               </LinearGradient>
             </TouchableOpacity>
@@ -237,17 +249,17 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 40,
   },
+  backButtonContainer: {
+    paddingLeft: 8,
+    paddingTop: 8,
+  },
   content: {
     paddingHorizontal: 24,
   },
   header: {
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 0,
     marginBottom: 32,
-  },
-  emoji: {
-    fontSize: 72,
-    marginBottom: 16,
   },
   title: {
     fontSize: 28,
@@ -353,7 +365,6 @@ const styles = StyleSheet.create({
   analyzeButton: {
     borderRadius: 16,
     overflow: 'hidden',
-    shadowColor: '#10B981',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.3,
     shadowRadius: 12,

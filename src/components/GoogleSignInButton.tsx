@@ -223,12 +223,12 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
     if (accountExists) {
         setIsLoading(false);
         Alert.alert(
-          'Аккаунт уже существует',
-        'Этот Google аккаунт уже привязан к профилю. Войти в него?',
+          String(t('auth.accountExistsTitle')),
+          String(t('auth.googleAccountLinked')),
           [
-            { text: 'Отмена', style: 'cancel' },
+            { text: String(t('auth.cancel')), style: 'cancel' },
             {
-                text: 'Войти',
+                text: String(t('auth.login')),
               onPress: async () => {
                 setIsLoading(true);
                 
@@ -259,7 +259,7 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
                             });
                         }
                     } catch (e) {
-                        Alert.alert('Ошибка', 'Не удалось войти');
+                        console.error('Account conflict resolve failed:', e);
                         setIsLoading(false);
                     }
                 }

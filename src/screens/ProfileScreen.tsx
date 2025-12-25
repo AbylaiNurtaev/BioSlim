@@ -21,7 +21,6 @@ import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '@clerk/clerk-expo';
-import { apiService } from '../services/api';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 
 const ProfileScreen = ({ navigation }: any) => {
@@ -31,7 +30,9 @@ const ProfileScreen = ({ navigation }: any) => {
     logoutUser,
     loadUserProfile,
     authToken,
+    updateProfileField,
     updateUserProfile,
+    deleteAccount,
   } = useOnboarding();
   const { t, language, setLanguage } = useLanguage();
   const { signOut } = useAuth();
@@ -92,6 +93,52 @@ const ProfileScreen = ({ navigation }: any) => {
     }
     return `${height} ${String(getTranslationString('heightWeight.cmUnit', 'см'))}`;
   }, [language, convertCmToFeetInches, getTranslationString]);
+
+  const getWeightFromHistoryEntry = useCallback((entry: any): number | null => {
+    if (entry == null) return null;
+    if (typeof entry === 'number') return entry;
+    if (typeof entry === 'string') {
+      const parsed = parseFloat(entry);
+      return Number.isNaN(parsed) ? null : parsed;
+    }
+
+    const candidate =
+      entry.weight ??
+      entry.value ??
+      entry.weightKg ??
+      entry.kg ??
+      entry.currentWeight ??
+      entry.amount;
+
+    if (typeof candidate === 'number') return candidate;
+    if (typeof candidate === 'string') {
+      const parsed = parseFloat(candidate);
+      return Number.isNaN(parsed) ? null : parsed;
+    }
+
+    return null;
+  }, []);
+
+  const getDateFromHistoryEntry = useCallback((entry: any): string | null => {
+    if (!entry || typeof entry !== 'object') return null;
+    const candidate = entry.date ?? entry.recordedAt ?? entry.createdAt ?? entry.timestamp ?? entry.at;
+    return candidate ? String(candidate) : null;
+  }, []);
+
+  const formatHistoryDate = useCallback(
+    (rawDate?: string | number | null): string => {
+      if (!rawDate) return '';
+      const parsed = new Date(rawDate);
+      if (Number.isNaN(parsed.getTime())) return '';
+      const locale = language === 'en' ? 'en-US' : language === 'kz' ? 'kk-KZ' : 'ru-RU';
+      return parsed.toLocaleDateString(locale, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    },
+    [language]
+  );
 
   // Функция для перевода значений параметров (gender, goal, activityLevel, dietType)
   const translateParameterValue = useCallback((field: string, value: string | undefined): string => {
@@ -223,14 +270,57 @@ const ProfileScreen = ({ navigation }: any) => {
   const userData = {
     name: userProfile?.name || 'Пользователь',
     height: userProfile?.height ? parseInt(userProfile.height, 10) : 0,
-    weight: userProfile?.weight ? parseInt(userProfile.weight, 10) : 0,
-    targetWeight: userProfile?.targetWeight ? parseInt(userProfile.targetWeight, 10) : 0,
+    weight: userProfile?.weight ? parseFloat(userProfile.weight) : 0,
+    targetWeight: userProfile?.targetWeight ? parseFloat(userProfile.targetWeight) : 0,
     gender: userProfile?.gender || 'мужской',
     goal: userProfile?.goal || 'не указана',
     activityLevel: userProfile?.activityLevel || 'средняя',
     dietType: userProfile?.dietType || 'смешанное',
   };
-  
+
+  const weightHistoryList = useMemo(() => {
+    const history = userProfile?.weightHistory;
+    if (!Array.isArray(history)) return [];
+    return history.filter((entry) => Boolean(entry));
+  }, [userProfile]);
+
+  const previousWeightDetails = useMemo<{ weight: number; date?: string | null } | null>(() => {
+    const currentWeight = Number(userData.weight);
+
+    for (let index = weightHistoryList.length - 1; index >= 0; index -= 1) {
+      const entry = weightHistoryList[index];
+      const candidateWeight = getWeightFromHistoryEntry(entry);
+      if (candidateWeight === null) continue;
+      if (!Number.isNaN(currentWeight) && candidateWeight === currentWeight) {
+        continue;
+      }
+      return {
+        weight: candidateWeight,
+        date: getDateFromHistoryEntry(entry),
+      };
+    }
+
+    const initialWeight = Number(userProfile?.initialWeight || userProfile?.startWeight || 0);
+    if (initialWeight > 0 && initialWeight !== currentWeight) {
+      return {
+        weight: initialWeight,
+        date: userProfile?.initialWeightRecordedAt ?? userProfile?.startWeightRecordedAt ?? null,
+      };
+    }
+
+    if (weightHistoryList.length > 0) {
+      const fallbackEntry = weightHistoryList[weightHistoryList.length - 1];
+      const fallbackWeight = getWeightFromHistoryEntry(fallbackEntry);
+      if (fallbackWeight !== null) {
+        return {
+          weight: fallbackWeight,
+          date: getDateFromHistoryEntry(fallbackEntry),
+        };
+      }
+    }
+
+    return null;
+  }, [weightHistoryList, userData.weight, getWeightFromHistoryEntry, getDateFromHistoryEntry, userProfile]);
 
   const handleOpenWeightModal = () => {
     const displayWeight = language === 'en' 
@@ -243,7 +333,6 @@ const ProfileScreen = ({ navigation }: any) => {
   const handleUpdateWeight = async () => {
     const inputWeight = parseFloat(newWeight);
     
-    // Определяем максимальное значение в зависимости от единиц
     const maxWeight = language === 'en' ? 661 : 300; // 661 lbs ≈ 300 kg
     
     if (!inputWeight || inputWeight <= 0 || inputWeight > maxWeight) {
@@ -251,39 +340,18 @@ const ProfileScreen = ({ navigation }: any) => {
       return;
     }
 
+    const weightInKg = language === 'en' ? inputWeight * 0.453592 : inputWeight;
+    const weightForAPI = weightInKg.toFixed(1);
+
+    updateProfileField('weight', weightForAPI);
+    setShowWeightModal(false);
     setIsUpdatingWeight(true);
-
     try {
-      // Конвертируем в кг для API если вес в lbs
-      const weightForAPI = language === 'en' 
-        ? (inputWeight * 0.453592).toFixed(1) 
-        : newWeight;
-      
-      const result = await updateUserProfile({ weight: weightForAPI });
-
-      setIsUpdatingWeight(false);
-
-      if (result.success) {
-        const weightInKg = language === 'en' ? inputWeight * 0.453592 : inputWeight;
-        const weightDiff = weightInKg - userData.weight;
-        const emoji = weightDiff > 0 ? '📈' : weightDiff < 0 ? '📉' : '✓';
-        const displayWeight = language === 'en' ? convertKgToLbs(weightInKg) : weightInKg;
-        const displayDiff = language === 'en' ? convertKgToLbs(Math.abs(weightDiff)) : Math.abs(weightDiff);
-        const diffText = weightDiff !== 0 
-          ? `\n${weightDiff > 0 ? '+' : '-'}${displayDiff.toFixed(0)} ${getWeightUnit()}`
-          : '';
-        
-        Alert.alert(
-          `${emoji} ${String(t('profile.weightUpdated'))}`,
-          `${String(t('profile.newWeight') || 'Новый вес')}: ${Math.round(displayWeight)} ${getWeightUnit()}${diffText}`,
-          [{ text: 'OK', onPress: () => setShowWeightModal(false) }]
-        );
-      } else {
-        Alert.alert(getTranslationString('profile.weightUpdateError', 'Ошибка'), result.error || getTranslationString('profile.weightUpdateErrorText', 'Не удалось обновить вес'));
-      }
+      await updateUserProfile({ weight: weightForAPI });
     } catch (error) {
+      console.error('Weight sync failed:', error);
+    } finally {
       setIsUpdatingWeight(false);
-      Alert.alert(getTranslationString('profile.weightUpdateError', 'Ошибка'), getTranslationString('profile.weightUpdateErrorText', 'Не удалось обновить вес'));
     }
   };
 
@@ -322,9 +390,28 @@ const ProfileScreen = ({ navigation }: any) => {
     if (!current || !target) return 0;
 
     const diff = Math.abs(current - target);
-    const MAX_DIFF = 10; // 10 кг считаем как полный путь
-
+    
+    // Если мы уже достигли цели или перевыполнили её
     if (diff === 0) return 100;
+    
+    const previousWeight = previousWeightDetails?.weight ?? 0;
+    const profileStartWeight = Number(userProfile?.initialWeight || userProfile?.startWeight || 0);
+
+    const hasHistoricalStart = previousWeight > 0 && previousWeight !== current;
+    const initialWeight = hasHistoricalStart ? previousWeight : profileStartWeight;
+    
+    if (initialWeight > 0) {
+      const totalDistance = Math.abs(initialWeight - target);
+      if (totalDistance === 0) return 100;
+      
+      const distanceCovered = Math.abs(initialWeight - current);
+      const progress = (distanceCovered / totalDistance) * 100;
+      return Math.max(0, Math.min(100, progress));
+    }
+
+    // Если начальный вес неизвестен, используем более адекватный MAX_DIFF (20% от веса или минимум 15кг)
+    const MAX_DIFF = Math.max(15, current * 0.2);
+
     if (diff >= MAX_DIFF) return 0;
 
     const progress = ((MAX_DIFF - diff) / MAX_DIFF) * 100;
@@ -493,6 +580,39 @@ const ProfileScreen = ({ navigation }: any) => {
     );
   };
 
+  const handleDeleteAccount = async () => {
+    Alert.alert(
+      getTranslationString('profile.deleteAccountConfirm', 'Удаление аккаунта'),
+      getTranslationString('profile.deleteAccountConfirmText', 'Вы уверены, что хотите удалить свой аккаунт? Это действие необратимо, все ваши данные будут удалены навсегда.'),
+      [
+        { text: getTranslationString('profile.cancel', 'Отмена'), style: 'cancel' },
+        {
+          text: getTranslationString('profile.deleteAccountButton', 'Удалить'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const result = await deleteAccount();
+              if (result.success) {
+                // Выходим из Clerk
+                await signOut();
+                // Навигация автоматически переключится на Welcome
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'Welcome' }],
+                });
+              } else {
+                Alert.alert('Ошибка', result.error || 'Не удалось удалить аккаунт');
+              }
+            } catch (error) {
+              console.error('Error deleting account:', error);
+              Alert.alert('Ошибка', 'Произошла ошибка при удалении аккаунта');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const renderProfileHeaderCard = () => (
     <Animated.View style={[styles.profileCard, getAnimatedStyle(0)]}>
       <View style={styles.profileCardMain}>
@@ -509,15 +629,6 @@ const ProfileScreen = ({ navigation }: any) => {
           <Text style={styles.profileGoal}>{String(getTranslationString('profile.goal', 'Цель'))}: {translateParameterValue('goal', userData.goal)}</Text>
         </View>
       </View>
-      <View style={styles.profileCardMeta}>
-        <View style={styles.profileChip}>
-          <Text style={styles.profileChipDot}>●</Text>
-          <Text style={styles.profileChipText}>{String(getTranslationString('profile.stability', 'Стабильность'))}</Text>
-        </View>
-        <TouchableOpacity onPress={handleViewStats}>
-          <Text style={styles.profileLink}>{String(getTranslationString('profile.stats', 'Статистика'))}</Text>
-        </TouchableOpacity>
-      </View>
     </Animated.View>
   );
 
@@ -531,31 +642,37 @@ const ProfileScreen = ({ navigation }: any) => {
       </View>
 
       <View style={styles.progressStatsRow}>
-        <View>
+        <View style={styles.progressStatColumn}>
+          <Text style={styles.progressStatLabel}>
+            {String(getTranslationString('profile.previousWeight', 'Предыдущий вес'))}
+          </Text>
+          <Text style={styles.progressStatValue}>
+            {previousWeightDetails ? formatWeight(previousWeightDetails.weight) : '—'}
+          </Text>
+          {previousWeightDetails?.date && (
+            <Text style={styles.progressStatDate}>{formatHistoryDate(previousWeightDetails.date)}</Text>
+          )}
+        </View>
+        <View style={styles.progressStatColumnCenter}>
           <Text style={styles.progressStatLabel}>{String(t('profile.currentWeight'))}</Text>
-          <Text style={styles.progressStatValue}>
-            {formatWeight(userData.weight)}
+          <Text style={styles.progressStatValue}>{formatWeight(userData.weight)}</Text>
+          <Text style={styles.progressStatDate}>
+            {remaining > 0
+              ? `${String(t('profile.remaining'))}: ${formatWeight(remaining)}`
+              : `${String(t('profile.remaining'))}: 0 ${getWeightUnit()}`}
           </Text>
         </View>
-        <View style={styles.progressStatCenter}>
-          <Text style={styles.progressStatLabel}>{String(t('profile.remaining'))}</Text>
-          <Text style={styles.progressStatValue}>
-            {remaining > 0 ? formatWeight(remaining) : `0 ${getWeightUnit()}`}
-          </Text>
-        </View>
-        <View style={styles.progressStatRight}>
+        <View style={[styles.progressStatColumn, styles.progressStatColumnRight]}>
           <Text style={styles.progressStatLabel}>{String(t('profile.target'))}</Text>
-          <Text style={styles.progressStatValue}>
-            {formatWeight(userData.targetWeight)}
-          </Text>
+          <Text style={styles.progressStatValue}>{formatWeight(userData.targetWeight)}</Text>
         </View>
       </View>
 
       <View style={styles.progressTrack}>
-          <LinearGradient
+        <LinearGradient
           colors={['#EB6C3E', '#FF8C5A', '#EB6C3E']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
           style={[styles.progressIndicator, { width: `${progressPercent}%` }]}
         />
       </View>
@@ -641,11 +758,47 @@ const ProfileScreen = ({ navigation }: any) => {
     </Animated.View>
   );
 
+  const handleOpenSupport = () => {
+    navigation.navigate('Support');
+  };
+
+  const renderSupportSection = () => (
+    <Animated.View style={[styles.supportPromoCard, getAnimatedStyle(4)]}>
+      <View style={styles.supportPromoHeader}>
+        <View style={styles.supportBadge}>
+          <Text style={styles.supportBadgeText}>{String(getTranslationString('profile.supportBadge', 'Служба поддержки'))}</Text>
+        </View>
+        <Text style={styles.supportPromoTitle}>{String(getTranslationString('profile.supportTitle', 'Нужна помощь?'))}</Text>
+        <Text style={styles.supportPromoSubtitle}>
+          {String(getTranslationString(
+            'profile.supportSubtitle',
+            'Опишите проблему, мы свяжемся с вами и постараемся помочь как можно скорее.'
+          ))}
+        </Text>
+      </View>
+
+      <TouchableOpacity
+        style={styles.supportPromoButton}
+        onPress={handleOpenSupport}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.supportPromoButtonText}>
+          {String(getTranslationString('profile.supportButton', 'Написать в поддержку'))}
+        </Text>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+
   const renderLogoutCard = () => (
     <Animated.View style={[styles.logoutWrapper, getAnimatedStyle(5)]}>
-      <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-        <Text style={styles.logoutButtonText}>{String(t('profile.logout'))}</Text>
-      </TouchableOpacity>
+      <View style={styles.authButtonsRow}>
+        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+          <Text style={styles.logoutButtonText}>{String(t('profile.logout'))}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount}>
+          <Text style={styles.deleteButtonText}>{String(t('profile.deleteAccount'))}</Text>
+        </TouchableOpacity>
+      </View>
     </Animated.View>
   );
 
@@ -655,6 +808,7 @@ const ProfileScreen = ({ navigation }: any) => {
       {renderProgressCard()}
       {/* {renderBodyTransformCard()} Раскомментируйте для включения трансформации тела */}
       {renderParametersCard()}
+      {renderSupportSection()}
       {renderLogoutCard()}
     </>
   );
@@ -794,126 +948,15 @@ const ProfileScreen = ({ navigation }: any) => {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F4F5F7',
+    backgroundColor: '#FFFFFF',
   },
   shell: {
     flex: 1,
-    marginHorizontal: 0,
-    marginVertical: 0,
-    borderRadius: 0,
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.08,
-    shadowRadius: 24,
-    elevation: 6,
-    overflow: 'hidden',
-  },
-  statusBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
-  },
-  statusTime: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#414D54',
-  },
-  statusIcons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  statusDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#414D54',
-  },
-  statusSignal: {
-    width: 16,
-    height: 10,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#414D54',
-    opacity: 0.5,
-  },
-  topBlock: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 12,
-  },
-  topTitle: {
-    fontSize: 30,
-    fontWeight: '700',
-    color: '#414D54',
-  },
-  topSubtitle: {
-    marginTop: 4,
-    fontSize: 13,
-    color: 'rgba(65,77,84,0.65)',
-  },
-  topButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(65,77,84,0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  topButtonText: {
-    fontSize: 18,
-    color: '#EB6C3E',
-    fontWeight: '600',
-  },
-  segmentWrapper: {
-    flexDirection: 'row',
-    marginHorizontal: 20,
-    marginTop: 20,
-    padding: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(65,77,84,0.07)',
-    position: 'relative',
-    overflow: 'hidden',
-    marginBottom: 12,
-  },
-  segmentPill: {
-    position: 'absolute',
-    top: 4,
-    bottom: 4,
-    left: 4,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-  },
-  segmentButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  segmentTextActive: {
-    color: '#414D54',
-  },
-  segmentTextInactive: {
-    color: 'rgba(65,77,84,0.5)',
   },
   contentArea: {
     paddingHorizontal: 20,
+    paddingTop: 10,
     paddingBottom: 100,
     gap: 18,
   },
@@ -1073,24 +1116,33 @@ const styles = StyleSheet.create({
   progressStatsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  progressStatColumn: {
+    flex: 1,
+  },
+  progressStatColumnCenter: {
+    flex: 1,
     alignItems: 'center',
+  },
+  progressStatColumnRight: {
+    flex: 1,
+    alignItems: 'flex-end',
   },
   progressStatLabel: {
     fontSize: 11,
     color: 'rgba(65,77,84,0.55)',
-  },
-  progressStatCenter: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  progressStatRight: {
-    alignItems: 'flex-end',
   },
   progressStatValue: {
     fontSize: 15,
     fontWeight: '600',
     color: '#414D54',
     marginTop: 2,
+  },
+  progressStatDate: {
+    marginTop: 4,
+    fontSize: 11,
+    color: 'rgba(65,77,84,0.45)',
   },
   progressTrack: {
     height: 10,
@@ -1279,10 +1331,60 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#EB6C3E',
   },
+  supportPromoCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.16)',
+  },
+  supportPromoHeader: {
+    gap: 6,
+  },
+  supportBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(65,77,84,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.3)',
+  },
+  supportBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  supportPromoTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  supportPromoSubtitle: {
+    fontSize: 13,
+    color: 'rgba(65,77,84,0.65)',
+    lineHeight: 20,
+  },
+  supportPromoButton: {
+    marginTop: 10,
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.2)',
+    backgroundColor: '#FFFFFF',
+  },
+  supportPromoButtonText: {
+    color: '#475467',
+    fontSize: 15,
+    fontWeight: '600',
+  },
   logoutWrapper: {
     paddingTop: 4,
   },
   logoutButton: {
+    flex: 1,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(65,77,84,0.15)',
@@ -1294,6 +1396,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#414D54',
+  },
+  authButtonsRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  deleteButton: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.2)',
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  deleteButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#EF4444',
   },
   friendsHeading: {
     marginBottom: 8,
@@ -1844,5 +1964,6 @@ const styles = StyleSheet.create({
 });
 
 export default ProfileScreen;
+
 
 

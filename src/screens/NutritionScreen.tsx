@@ -22,7 +22,14 @@ const getMealConfig = (t: (key: string) => string): Array<{
   { type: 'dinner', label: t('notes.meals.dinner'), defaultTime: '19:00' },
 ];
 
-const getTodayDate = () => new Date().toISOString().split('T')[0];
+const getTodayDate = () => {
+  // Используем локальные методы вместо toISOString(), чтобы избежать проблем с часовыми поясами
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
 const formatDate = (date: string) => {
   try {
@@ -74,17 +81,34 @@ const NutritionScreen = ({ navigation, route }: any) => {
   const { getNutritionByDate, dailyNutrition, isLoadingDate } = useNutrition();
   const { userProfile } = useOnboarding();
   const { t, language } = useLanguage();
-  const MEAL_CONFIG = getMealConfig(t);
+  const MEAL_CONFIG = getMealConfig(t as (key: string) => string);
   const [translatedFoodNames, setTranslatedFoodNames] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    if (route?.params?.targetDate && route.params.targetDate !== selectedDate) {
-      setSelectedDate(route.params.targetDate);
-    }
-  }, [route?.params?.targetDate]);
+  const lastProcessedRouteDate = useRef<string | null>(null);
 
+  // Обновляем выбранную дату, если она приходит через параметры навигации
+  // и принудительно обновляем данные для этой даты
   useEffect(() => {
-    getNutritionByDate(selectedDate);
+    if (route?.params?.targetDate) {
+      const newDate = route.params.targetDate;
+      setSelectedDate(newDate);
+      
+      // Принудительно запрашиваем данные для новой даты
+      // Но делаем это только один раз для конкретного значения из параметров роута
+      if (lastProcessedRouteDate.current !== newDate) {
+        getNutritionByDate(newDate, true);
+        lastProcessedRouteDate.current = newDate;
+      }
+    }
+  }, [route?.params?.targetDate, getNutritionByDate]);
+
+  // Загружаем данные для текущей выбранной даты, если она не была обновлена через роут
+  useEffect(() => {
+    // Если текущая selectedDate не совпадает с последней обработанной датой из роута,
+    // значит она изменилась по другой причине (например, свайп), и ее нужно загрузить (без force)
+    if (selectedDate !== lastProcessedRouteDate.current) {
+      getNutritionByDate(selectedDate);
+    }
   }, [selectedDate, getNutritionByDate]);
 
   const nutritionForDate = dailyNutrition[selectedDate] ?? null;
@@ -116,16 +140,19 @@ const NutritionScreen = ({ navigation, route }: any) => {
   const gaugeProgressAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (summaryProgress > 0) {
+    if (isLoading) {
+      // Сбрасываем анимацию в 0 при начале загрузки, чтобы потом она красиво заполнилась
+      gaugeProgressAnim.setValue(0);
+    } else if (summaryProgress > 0) {
       Animated.timing(gaugeProgressAnim, {
         toValue: summaryProgress,
-        duration: 900,
+        duration: 1200,
         useNativeDriver: false,
       }).start();
     } else {
       gaugeProgressAnim.setValue(0);
     }
-  }, [summaryProgress, gaugeProgressAnim]);
+  }, [summaryProgress, gaugeProgressAnim, isLoading]);
 
   const hasSummaryData =
     consumed.calories > 0 ||

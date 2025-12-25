@@ -9,6 +9,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
 import { isVerySmallScreen, scaleHeight } from '../utils/responsive';
 import { Picker } from '@react-native-picker/picker';
+import WheelPicker from 'react-native-wheely';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -264,16 +265,29 @@ const HeightWeightScreen = ({ navigation }) => {
                 <View style={styles.wheelColumn}>
                   <Text style={styles.wheelLabel}>{t('heightWeight.height')}</Text>
                   <View style={styles.pickerBox}>
-                    <Picker
-                      selectedValue={heightCm}
-                      onValueChange={(v) => setHeightCm(Number(v))}
-                      style={styles.picker}
-                      itemStyle={styles.pickerItem}
-                    >
-                      {heightValues.map(v => (
-                        <Picker.Item key={`h-${v}`} label={String(v)} value={v} />
-                      ))}
-                    </Picker>
+                    {Platform.OS === 'ios' ? (
+                      <Picker
+                        selectedValue={heightCm}
+                        onValueChange={(v) => setHeightCm(Number(v))}
+                        style={styles.picker}
+                        itemStyle={styles.pickerItem}
+                      >
+                        {heightValues.map(v => (
+                          <Picker.Item key={`h-${v}`} label={String(v)} value={v} />
+                        ))}
+                      </Picker>
+                    ) : (
+                      <WheelPicker
+                        selectedIndex={heightValues.indexOf(heightCm)}
+                        options={heightValues.map(v => String(v))}
+                        onChange={(index) => setHeightCm(heightValues[index])}
+                        containerStyle={styles.wheelPickerContainer}
+                        itemTextStyle={styles.wheelPickerText}
+                        selectedIndicatorStyle={styles.wheelPickerIndicator}
+                        itemHeight={44}
+                        decelerationRate="fast"
+                      />
+                    )}
                   </View>
                   <Text style={styles.wheelUnit}>{t('heightWeight.heightUnit')}</Text>
                 </View>
@@ -281,16 +295,29 @@ const HeightWeightScreen = ({ navigation }) => {
                 <View style={styles.wheelColumn}>
                   <Text style={styles.wheelLabel}>{t('heightWeight.weight')}</Text>
                   <View style={styles.pickerBox}>
-                    <Picker
-                      selectedValue={weightKg}
-                      onValueChange={(v) => setWeightKg(Number(v))}
-                      style={styles.picker}
-                      itemStyle={styles.pickerItem}
-                    >
-                      {weightValues.map(v => (
-                        <Picker.Item key={`w-${v}`} label={String(v)} value={v} />
-                      ))}
-                    </Picker>
+                    {Platform.OS === 'ios' ? (
+                      <Picker
+                        selectedValue={weightKg}
+                        onValueChange={(v) => setWeightKg(Number(v))}
+                        style={styles.picker}
+                        itemStyle={styles.pickerItem}
+                      >
+                        {weightValues.map(v => (
+                          <Picker.Item key={`w-${v}`} label={String(v)} value={v} />
+                        ))}
+                      </Picker>
+                    ) : (
+                      <WheelPicker
+                        selectedIndex={weightValues.indexOf(weightKg)}
+                        options={weightValues.map(v => String(v))}
+                        onChange={(index) => setWeightKg(weightValues[index])}
+                        containerStyle={styles.wheelPickerContainer}
+                        itemTextStyle={styles.wheelPickerText}
+                        selectedIndicatorStyle={styles.wheelPickerIndicator}
+                        itemHeight={44}
+                        decelerationRate="fast"
+                      />
+                    )}
                   </View>
                   <Text style={styles.wheelUnit}>{t('heightWeight.weightUnit')}</Text>
                 </View>
@@ -375,6 +402,21 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     color: '#111827',
+  },
+  wheelPickerContainer: {
+    width: '100%',
+    height: 44 * 5,
+  },
+  wheelPickerText: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  wheelPickerIndicator: {
+    backgroundColor: 'rgba(249, 115, 22, 0.05)',
+    borderTopWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: 'rgba(17, 24, 39, 0.1)',
   },
   wheelUnit: {
     marginTop: 10,

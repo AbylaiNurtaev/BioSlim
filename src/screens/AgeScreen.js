@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import NavBar from '../components/NavBar';
 import { Picker } from '@react-native-picker/picker';
+import WheelPicker from 'react-native-wheely';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { COLORS } from '../constants/colors';
@@ -57,16 +58,29 @@ const AgeScreen = ({ navigation }) => {
 
         <View style={styles.pickerContainer}>
           <View style={styles.pickerBox}>
-            <Picker
-              selectedValue={selectedAge}
-              onValueChange={(v) => setSelectedAge(Number(v))}
-              style={styles.picker}
-              itemStyle={styles.pickerItem}
-            >
-              {ageValues.map(v => (
-                <Picker.Item key={`age-${v}`} label={`${v}`} value={v} />
-              ))}
-            </Picker>
+            {Platform.OS === 'ios' ? (
+              <Picker
+                selectedValue={selectedAge}
+                onValueChange={(v) => setSelectedAge(Number(v))}
+                style={styles.picker}
+                itemStyle={styles.pickerItem}
+              >
+                {ageValues.map(v => (
+                  <Picker.Item key={`age-${v}`} label={`${v}`} value={v} />
+                ))}
+              </Picker>
+            ) : (
+              <WheelPicker
+                selectedIndex={ageValues.indexOf(selectedAge)}
+                options={ageValues.map(v => String(v))}
+                onChange={(index) => setSelectedAge(ageValues[index])}
+                containerStyle={styles.wheelPickerContainer}
+                itemTextStyle={styles.wheelPickerText}
+                selectedIndicatorStyle={styles.wheelPickerIndicator}
+                itemHeight={60}
+                decelerationRate="fast"
+              />
+            )}
           </View>
 
           <Text style={styles.pickerUnit}>{t('age.unit')}</Text>
@@ -146,6 +160,24 @@ const styles = StyleSheet.create({
     height: 300,          // 🔥 КЛЮЧЕВО
     textAlign: 'center',
     color: '#111827',
+  },
+
+  wheelPickerContainer: {
+    width: '100%',
+    height: 300,
+  },
+
+  wheelPickerText: {
+    fontSize: 32,
+    fontWeight: '700',
+    color: '#111827',
+  },
+
+  wheelPickerIndicator: {
+    backgroundColor: 'rgba(249, 115, 22, 0.05)',
+    borderTopWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: 'rgba(17, 24, 39, 0.1)',
   },
 
   pickerUnit: {

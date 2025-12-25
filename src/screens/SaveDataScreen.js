@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Animated, Image } from 'react-native';
+import { View, Text, StyleSheet, Animated, Image, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useLanguage } from '../context/LanguageContext';
@@ -13,6 +13,7 @@ const SaveDataScreen = ({ route }) => {
   const { onNext } = params;
   const isMountedRef = useRef(true);
   const [hasCalledNext, setHasCalledNext] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
   
   const logoOpacity = useRef(new Animated.Value(0)).current;
   const logoTranslateY = useRef(new Animated.Value(30)).current;
@@ -53,10 +54,16 @@ const SaveDataScreen = ({ route }) => {
     ]).start();
 
     // Автоматический переход через 2 секунды
-    const autoNextTimer = setTimeout(() => {
+    const autoNextTimer = setTimeout(async () => {
       if (isMountedRef.current && !hasCalledNext && onNext) {
         setHasCalledNext(true);
-        onNext();
+        setIsProcessing(true);
+        try {
+          await onNext();
+        } catch (error) {
+          console.error('Error during onNext in SaveDataScreen:', error);
+          setIsProcessing(false);
+        }
       }
     }, 2000);
 
@@ -98,6 +105,13 @@ const SaveDataScreen = ({ route }) => {
           ]}
         >
           <Text style={styles.text}>{t('saveData.message')}</Text>
+          
+          {isProcessing && (
+            <View style={styles.loaderContainer}>
+              <ActivityIndicator size="large" color={COLORS.primary} style={styles.loader} />
+              <Text style={styles.loaderText}>{t('saveData.processing') || 'Пожалуйста, подождите...'}</Text>
+            </View>
+          )}
         </Animated.View>
       </View>
     </SafeAreaView>
@@ -132,6 +146,19 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 32,
     paddingHorizontal: 24,
+    marginBottom: 24,
+  },
+  loaderContainer: {
+    marginTop: 20,
+    alignItems: 'center',
+  },
+  loader: {
+    marginBottom: 12,
+  },
+  loaderText: {
+    fontSize: 14,
+    color: COLORS.textLight,
+    fontWeight: '500',
   },
 });
 

@@ -1,16 +1,23 @@
-import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { areNotificationsSupported } from './notifications';
 
-// Настройка обработчика уведомлений (только если уведомления поддерживаются)
-if (areNotificationsSupported()) {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  });
+// Условный импорт expo-notifications для избежания ошибок в Expo Go на Android (SDK 53+)
+let Notifications: any;
+try {
+  if (areNotificationsSupported()) {
+    Notifications = require('expo-notifications');
+    
+    // Настройка обработчика уведомлений
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+  }
+} catch (error) {
+  console.log('expo-notifications not available:', error);
 }
 
 /**
@@ -18,7 +25,7 @@ if (areNotificationsSupported()) {
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
   // Проверяем поддержку уведомлений
-  if (!areNotificationsSupported()) {
+  if (!areNotificationsSupported() || !Notifications) {
     return false;
   }
 
@@ -43,7 +50,7 @@ export async function requestNotificationPermissions(): Promise<boolean> {
  * При нажатии открывает раздел добавления питания
  */
 export async function createFoodScanNotification(): Promise<string | null> {
-  if (!areNotificationsSupported()) {
+  if (!areNotificationsSupported() || !Notifications) {
     return null;
   }
 
@@ -79,13 +86,13 @@ export async function createFoodScanNotification(): Promise<string | null> {
  */
 export function setupNotificationHandler(
   navigation: any
-): Notifications.NotificationResponseListener | null {
-  if (!areNotificationsSupported()) {
+): any | null {
+  if (!areNotificationsSupported() || !Notifications) {
     return null;
   }
 
   try {
-    return Notifications.addNotificationResponseReceivedListener((response) => {
+    return Notifications.addNotificationResponseReceivedListener((response: any) => {
       const data = response.notification.request.content.data;
       
       if (data?.screen === 'SelectMealType' && data?.action === 'addFood') {
@@ -103,9 +110,9 @@ export function setupNotificationHandler(
  * Удаляет обработчик уведомлений
  */
 export function removeNotificationHandler(
-  subscription: Notifications.NotificationResponseListener | null
+  subscription: any | null
 ): void {
-  if (!subscription || !areNotificationsSupported()) {
+  if (!subscription || !areNotificationsSupported() || !Notifications) {
     return;
   }
 

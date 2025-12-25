@@ -63,7 +63,7 @@ export const OnboardingProvider = ({ children }) => {
    * Регистрация устройства для push-уведомлений на бэкенде
    * Отключено на Android в Expo Go из-за ограничений SDK 53+
    */
-  const registerDeviceNotifications = async (userLanguage = null) => {
+  const registerDeviceNotifications = async (userLanguage = null, tokenOverride = null) => {
     // Проверяем поддержку уведомлений (отключаем в Expo Go на Android)
     if (!areNotificationsSupported()) {
       console.log('Push notifications not supported on this platform/environment');
@@ -71,7 +71,8 @@ export const OnboardingProvider = ({ children }) => {
     }
 
     try {
-      if (!authToken) {
+      const tokenToUse = tokenOverride || authToken;
+      if (!tokenToUse) {
         console.log('No auth token, skipping device registration');
         return;
       }
@@ -166,7 +167,7 @@ export const OnboardingProvider = ({ children }) => {
         ...payload, 
         token: expoToken?.substring(0, 20) + '...' // Не логируем полный токен
       });
-      const response = await apiService.registerDeviceAuthorization(authToken, payload);
+      const response = await apiService.registerDeviceAuthorization(tokenToUse, payload);
       if (response.success) {
         console.log('✅ Device registered for push notifications');
       } else {
@@ -344,6 +345,36 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
+   * Удаление аккаунта пользователя
+   */
+  const deleteAccount = async () => {
+    if (!authToken) {
+      console.log('No token available for account deletion');
+      return { success: false, error: 'No token' };
+    }
+
+    try {
+      console.log('Deleting user account...');
+      const response = await apiService.deleteAccount(authToken);
+      
+      if (response.success) {
+        console.log('Account deleted successfully');
+        
+        // Очищаем все локальные данные
+        await clearAuthToken();
+        
+        return { success: true, message: response.data?.message || 'Аккаунт успешно удален' };
+      } else {
+        console.error('Failed to delete account:', response.error);
+        return { success: false, error: response.error };
+      }
+    } catch (error) {
+      console.error('Account deletion exception:', error);
+      return { success: false, error: error.message };
+    }
+  };
+
+  /**
    * Удаление токена и данных пользователя (выход)
    */
   const clearAuthToken = async () => {
@@ -451,7 +482,7 @@ export const OnboardingProvider = ({ children }) => {
         await loadUserProfile(response.data.access_token);
 
         // Регистрируем устройство для уведомлений
-        await registerDeviceNotifications();
+        await registerDeviceNotifications(null, response.data.access_token);
         
         // Очищаем сохраненные данные телефона/Google/Apple если они были
         setGoogleAuthData(null);
@@ -491,7 +522,7 @@ export const OnboardingProvider = ({ children }) => {
         await loadUserProfile(response.data.access_token);
 
         // Регистрируем устройство для уведомлений
-        await registerDeviceNotifications();
+        await registerDeviceNotifications(null, response.data.access_token);
         
         // Обновляем данные пользователя
         updateMultipleFields({
@@ -788,7 +819,11 @@ export const OnboardingProvider = ({ children }) => {
         }
 
         // Регистрируем устройство для уведомлений
-        await registerDeviceNotifications();
+        if (response.data.access_token) {
+          await registerDeviceNotifications(null, response.data.access_token);
+        } else {
+          await registerDeviceNotifications();
+        }
         
         // Обновляем данные пользователя (если есть)
         if (userData.email || userData.name) {
@@ -1010,11 +1045,11 @@ export const OnboardingProvider = ({ children }) => {
           // Показываем диалог для разрешения конфликта
           return new Promise((resolve) => {
             Alert.alert(
-              'Аккаунт уже существует',
-              'У вас уже есть аккаунт с этим email. Вы можете использовать существующий аккаунт или заменить его данными из нового входа.',
+              String(t('auth.accountExistsTitle')),
+              String(t('auth.accountExistsMessage')),
               [
                 {
-                  text: 'Использовать существующий аккаунт',
+                  text: String(t('auth.useExistingAccount')),
                   style: 'default',
                   onPress: async () => {
                     console.log('✅ User chose to use existing account');
@@ -1028,18 +1063,18 @@ export const OnboardingProvider = ({ children }) => {
                     if (conflictResponse.success && conflictResponse.data) {
                       await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                       await loadUserProfile(conflictResponse.data.access_token);
-                      await registerDeviceNotifications();
+                      await registerDeviceNotifications(null, conflictResponse.data.access_token);
                       setGoogleAuthData(null);
                       setIsNewUserInOnboarding(false);
                       console.log('✅ Account conflict resolved - using existing account');
                       resolve({ success: true, data: conflictResponse.data });
                     } else {
-                      resolve({ success: false, error: conflictResponse.error || 'Ошибка входа в существующий аккаунт' });
+                      resolve({ success: false, error: conflictResponse.error || String(t('auth.errorLogin')) });
                     }
                   },
                 },
                 {
-                  text: 'Заменить данными из нового входа',
+                  text: String(t('auth.replaceWithNewData')),
                   style: 'destructive',
                   onPress: async () => {
                     console.log('✅ User chose to replace with new data');
@@ -1054,13 +1089,13 @@ export const OnboardingProvider = ({ children }) => {
                     if (conflictResponse.success && conflictResponse.data) {
                       await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                       await loadUserProfile(conflictResponse.data.access_token);
-                      await registerDeviceNotifications();
+                      await registerDeviceNotifications(null, conflictResponse.data.access_token);
                       setGoogleAuthData(null);
                       setIsNewUserInOnboarding(false);
                       console.log('✅ Account conflict resolved - replaced with new data');
                       resolve({ success: true, data: conflictResponse.data });
                     } else {
-                      resolve({ success: false, error: conflictResponse.error || 'Ошибка замены данных аккаунта' });
+                      resolve({ success: false, error: conflictResponse.error || String(t('auth.errorReplace')) });
                     }
                   },
                 },
@@ -1216,11 +1251,11 @@ export const OnboardingProvider = ({ children }) => {
           // Показываем диалог для разрешения конфликта
           return new Promise((resolve) => {
             Alert.alert(
-              'Аккаунт уже существует',
-              'У вас уже есть аккаунт с этим email. Вы можете использовать существующий аккаунт или заменить его данными из нового входа.',
+              String(t('auth.accountExistsTitle')),
+              String(t('auth.accountExistsMessage')),
               [
                 {
-                  text: 'Использовать существующий аккаунт',
+                  text: String(t('auth.useExistingAccount')),
                   style: 'default',
                   onPress: async () => {
                     console.log('✅ User chose to use existing account (Apple)');
@@ -1234,18 +1269,18 @@ export const OnboardingProvider = ({ children }) => {
                     if (conflictResponse.success && conflictResponse.data) {
                       await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                       await loadUserProfile(conflictResponse.data.access_token);
-                      await registerDeviceNotifications();
+                      await registerDeviceNotifications(null, conflictResponse.data.access_token);
                       setGoogleAuthData(null);
                       setIsNewUserInOnboarding(false);
                       console.log('✅ Account conflict resolved - using existing account (Apple)');
                       resolve({ success: true, data: conflictResponse.data });
                     } else {
-                      resolve({ success: false, error: conflictResponse.error || 'Ошибка входа в существующий аккаунт' });
+                      resolve({ success: false, error: conflictResponse.error || String(t('auth.errorLogin')) });
                     }
                   },
                 },
                 {
-                  text: 'Заменить данными из нового входа',
+                  text: String(t('auth.replaceWithNewData')),
                   style: 'destructive',
                   onPress: async () => {
                     console.log('✅ User chose to replace with new data (Apple)');
@@ -1260,13 +1295,13 @@ export const OnboardingProvider = ({ children }) => {
                     if (conflictResponse.success && conflictResponse.data) {
                       await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                       await loadUserProfile(conflictResponse.data.access_token);
-                      await registerDeviceNotifications();
+                      await registerDeviceNotifications(null, conflictResponse.data.access_token);
                       setGoogleAuthData(null);
                       setIsNewUserInOnboarding(false);
                       console.log('✅ Account conflict resolved - replaced with new data (Apple)');
                       resolve({ success: true, data: conflictResponse.data });
                     } else {
-                      resolve({ success: false, error: conflictResponse.error || 'Ошибка замены данных аккаунта' });
+                      resolve({ success: false, error: conflictResponse.error || String(t('auth.errorReplace')) });
                     }
                   },
                 },
@@ -1360,6 +1395,7 @@ export const OnboardingProvider = ({ children }) => {
       loadCachedProfile,
       updateProfileField,
       updateUserProfile,
+      deleteAccount,
       registerDeviceNotifications,
     }}>
       {children}

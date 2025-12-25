@@ -137,7 +137,12 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     if (date) {
       return date;
     }
-    return new Date().toISOString().split('T')[0];
+    // Используем локальную дату вместо UTC для корректной работы в разных часовых поясах
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }, [date]);
 
 
@@ -223,7 +228,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     setIsAnalyzing(true);
 
     try {
-      const result = await apiService.analyzeFoodText(authToken, text.trim());
+      const result = await apiService.analyzeFoodText(authToken, text.trim(), language);
 
       if (result.success && result.data) {
         const payload: any = result.data as any;
@@ -239,12 +244,19 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
           newAnalysis.identifiedFood = decodeIfEncoded(preserveName); 
         }
 
+        console.log('🔍 Результат анализа текста:', {
+          identifiedFood: newAnalysis.identifiedFood,
+          portionSize: newAnalysis.portionSize,
+          nutritionFactsPerPortion: newAnalysis.nutritionFactsPerPortion
+        });
+
         setFoodAnalysis(newAnalysis);
 
         // Переводим название еды на язык пользователя (обновленная логика)
         if (newAnalysis.identifiedFood) {
           try {
             const translated = await translateText(newAnalysis.identifiedFood, language);
+            console.log('🌐 Перевод:', { original: newAnalysis.identifiedFood, translated });
             if (translated && translated.toLowerCase() !== newAnalysis.identifiedFood.toLowerCase()) {
               setTranslatedFoodName(translated);
             } else {
@@ -258,11 +270,11 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
         // Обновляем значения в форме редактирования
         setEditedName(decodeIfEncoded(newAnalysis.identifiedFood));
-        setEditedPortion(newAnalysis.portionSize || '');
-        setEditedCalories(newAnalysis.nutritionFactsPerPortion?.calories || '');
-        setEditedProtein(newAnalysis.nutritionFactsPerPortion?.protein || '');
-        setEditedFat(newAnalysis.nutritionFactsPerPortion?.fat || '');
-        setEditedCarbs(newAnalysis.nutritionFactsPerPortion?.carbs || '');
+        setEditedPortion(String(newAnalysis.portionSize || ''));
+        setEditedCalories(String(newAnalysis.nutritionFactsPerPortion?.calories || ''));
+        setEditedProtein(String(newAnalysis.nutritionFactsPerPortion?.protein || ''));
+        setEditedFat(String(newAnalysis.nutritionFactsPerPortion?.fat || ''));
+        setEditedCarbs(String(newAnalysis.nutritionFactsPerPortion?.carbs || ''));
         // Закрываем модальное окно после успешного анализа
         setIsEditing(false);
       } else {
@@ -368,24 +380,24 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     const portionData = (foodAnalysis.nutritionFactsPerPortion || nutritionData || {}) as any;
 
     if (foodAnalysis.portionSize) {
-      summaryParts.push(`${t('foodAnalysis.portion') as string} ${foodAnalysis.portionSize} г`);
+      summaryParts.push(`${t('foodAnalysis.portion') as string} ${foodAnalysis.portionSize} ${t('notes.gramsUnit')}`);
     }
 
     const caloriesText = portionData?.calories
-      ? `${t('foodAnalysis.calories') as string} ${parseToNumber(portionData.calories)} ккал`
+      ? `${t('foodAnalysis.calories') as string} ${parseToNumber(portionData.calories)} ${t('nutrition.caloriesUnit')}`
       : null;
     if (caloriesText) {
       summaryParts.push(caloriesText);
     }
 
     const macrosBrief = [
-      { label: 'Б', value: portionData?.protein },
-      { label: 'Ж', value: portionData?.fat },
-      { label: 'У', value: portionData?.carbs },
+      { label: t('foodAnalysis.proteinShort') as string, value: portionData?.protein },
+      { label: t('foodAnalysis.fatShort') as string, value: portionData?.fat },
+      { label: t('foodAnalysis.carbsShort') as string, value: portionData?.carbs },
     ]
       .map((macro) => {
         const parsed = parseToNumber(macro.value);
-        return parsed ? `${macro.label} ${parsed}г` : null;
+        return parsed ? `${macro.label} ${parsed}${t('notes.gramsUnit')}` : null;
       })
       .filter(Boolean)
       .join(' · ');
@@ -547,12 +559,22 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             style={styles.editButton}
             onPress={() => {
               // Обновляем значения редактирования из текущего foodAnalysis
-              setEditedName(decodeIfEncoded(foodAnalysis.identifiedFood));
-              setEditedPortion(foodAnalysis.portionSize || '');
-              setEditedCalories(foodAnalysis.nutritionFactsPerPortion?.calories || '');
-              setEditedProtein(foodAnalysis.nutritionFactsPerPortion?.protein || '');
-              setEditedFat(foodAnalysis.nutritionFactsPerPortion?.fat || '');
-              setEditedCarbs(foodAnalysis.nutritionFactsPerPortion?.carbs || '');
+              // Используем переведенное название если есть, иначе оригинальное
+              const nameToEdit = translatedFoodName || decodeIfEncoded(foodAnalysis.identifiedFood);
+              setEditedName(nameToEdit);
+              setEditedPortion(String(foodAnalysis.portionSize || ''));
+              setEditedCalories(String(foodAnalysis.nutritionFactsPerPortion?.calories || ''));
+              setEditedProtein(String(foodAnalysis.nutritionFactsPerPortion?.protein || ''));
+              setEditedFat(String(foodAnalysis.nutritionFactsPerPortion?.fat || ''));
+              setEditedCarbs(String(foodAnalysis.nutritionFactsPerPortion?.carbs || ''));
+              console.log('📝 Открытие редактирования:', {
+                name: nameToEdit,
+                portion: foodAnalysis.portionSize,
+                calories: foodAnalysis.nutritionFactsPerPortion?.calories,
+                protein: foodAnalysis.nutritionFactsPerPortion?.protein,
+                fat: foodAnalysis.nutritionFactsPerPortion?.fat,
+                carbs: foodAnalysis.nutritionFactsPerPortion?.carbs
+              });
               setIsEditing(true);
             }}
           >
@@ -566,7 +588,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             <Text style={styles.statLabel}>{t('foodAnalysis.portion') as string}</Text>
             <View style={styles.statValueContainer}>
               <Text style={styles.statIcon}>⚖️</Text>
-              <Text style={styles.statValue}>{foodAnalysis.portionSize || '0'}г</Text>
+              <Text style={styles.statValue}>{foodAnalysis.portionSize || '0'}{t('notes.gramsUnit')}</Text>
             </View>
           </View>
 
@@ -576,7 +598,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             <Text style={styles.statLabel}>{t('foodAnalysis.calories') as string}</Text>
             <View style={styles.statValueContainer}>
               <Text style={styles.statIcon}>🔥</Text>
-              <Text style={styles.statValue}>{parseToNumber(nutritionData.calories)} ккал</Text>
+              <Text style={styles.statValue}>{parseToNumber(nutritionData.calories)} {t('nutrition.caloriesUnit')}</Text>
             </View>
           </View>
         </View>
@@ -619,19 +641,19 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
         <View style={styles.macroItem}>
           <Image source={require('../../assets/meat.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.protein') as string}</Text>
-          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.protein)}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.protein)}{t('notes.gramsUnit')}</Text>
         </View>
         <View style={styles.macroDivider} />
         <View style={styles.macroItem}>
           <Image source={require('../../assets/avocado.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.fat') as string}</Text>
-          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.fat)}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.fat)}{t('notes.gramsUnit')}</Text>
         </View>
         <View style={styles.macroDivider} />
         <View style={styles.macroItem}>
           <Image source={require('../../assets/bread.png')} style={styles.macroIconImage} />
           <Text style={styles.macroLabelCompact}>{t('foodAnalysis.carbs') as string}</Text>
-          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.carbs)}г</Text>
+          <Text style={styles.macroValueCompact}>{parseToNumber(nutritionData.carbs)}{t('notes.gramsUnit')}</Text>
         </View>
       </View>
     </View>
@@ -643,28 +665,22 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       <View style={styles.detailsRow}>
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.fiber') as string}</Text>
-          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.fiber)}г</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.fiber)}{t('notes.gramsUnit')}</Text>
         </View>
-
         <View style={styles.detailDivider} />
-
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.sugar') as string}</Text>
-          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sugar)}г</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sugar)}{t('notes.gramsUnit')}</Text>
         </View>
-
         <View style={styles.detailDivider} />
-
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.sodium') as string}</Text>
-          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sodium)}мг</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.sodium)}{t('notes.mgUnit')}</Text>
         </View>
-
         <View style={styles.detailDivider} />
-
         <View style={styles.detailItemCompact}>
           <Text style={styles.detailLabelCompact}>{t('foodAnalysis.cholesterol') as string}</Text>
-          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.cholesterol)}мг</Text>
+          <Text style={styles.detailValueCompact}>{parseToNumber(nutritionData.cholesterol)}{t('notes.mgUnit')}</Text>
         </View>
       </View>
     </View>
@@ -922,6 +938,14 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: COLORS.text,
     fontWeight: '600',
+    ...Platform.select({
+      android: {
+        lineHeight: 20,
+        textAlignVertical: 'center',
+        includeFontPadding: false,
+        marginTop: -2,
+      },
+    }),
   },
   headerTitle: {
     fontSize: 17,

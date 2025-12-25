@@ -89,7 +89,6 @@ const EditProfileScreen = ({ navigation }: any) => {
   // Инициализируем состояние текущими значениями профиля
   const [formData, setFormData] = useState({
     name: userProfile?.name || onboardingUserData?.name || '',
-    age: userProfile?.age ? String(userProfile.age) : onboardingUserData?.age ? String(onboardingUserData.age) : '',
     gender: getCurrentValue('gender'),
     height: userProfile?.height || onboardingUserData?.height || '',
     weight: userProfile?.weight || onboardingUserData?.weight || '',
@@ -102,10 +101,8 @@ const EditProfileScreen = ({ navigation }: any) => {
   // Обновляем форму при изменении профиля
   useEffect(() => {
     if (userProfile) {
-      console.log('EditProfile: userProfile.age =', userProfile.age);
       setFormData({
         name: userProfile.name || '',
-        age: userProfile.age ? String(userProfile.age) : (onboardingUserData?.age ? String(onboardingUserData.age) : ''),
         gender: getCurrentValue('gender'),
         height: userProfile.height || '',
         weight: userProfile.weight || '',
@@ -136,13 +133,7 @@ const EditProfileScreen = ({ navigation }: any) => {
         const currentValue = formData[key as keyof typeof formData];
         const originalValue = userProfile?.[key as keyof typeof userProfile] || onboardingUserData?.[key as keyof typeof onboardingUserData];
         
-        // Для числовых полей конвертируем в число
-        if (key === 'age' && currentValue) {
-          const numValue = parseInt(currentValue, 10);
-          if (!isNaN(numValue) && numValue !== originalValue) {
-            updatedFields[key] = numValue;
-          }
-        } else if (currentValue && String(currentValue) !== String(originalValue || '')) {
+        if (currentValue && String(currentValue) !== String(originalValue || '')) {
           updatedFields[key] = currentValue;
         }
       });
@@ -278,7 +269,6 @@ const EditProfileScreen = ({ navigation }: any) => {
               <Text style={styles.sectionTitle}>{String(t('editProfile.mainInfo') || 'Основная информация')}</Text>
               <View style={styles.divider} />
               {renderInputField(String(t('editProfile.name') || 'Имя'), 'name', String(t('editProfile.namePlaceholder') || 'Ваше имя'))}
-              {renderInputField(String(t('age.title') || 'Возраст'), 'age', String(t('age.unit') || 'лет'), 'numeric')}
               {renderSelectField(String(t('editProfile.gender') || 'Пол'), 'gender', t('editProfile.genderOptions') as string[])}
             </View>
 

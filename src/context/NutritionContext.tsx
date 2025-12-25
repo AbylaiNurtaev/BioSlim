@@ -111,8 +111,14 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
       setErrorsByDate((prev) => ({ ...prev, [date]: null }));
 
       try {
-        console.log('NutritionContext: Requesting nutrition data for date:', date, 'Token length:', token.length);
-        const response = await apiService.getNutritionByDate(token, date);
+        console.log('NutritionContext: Requesting nutrition data for date:', date, 'Token length:', token.length, force ? '(forced)' : '');
+        
+        // Если принудительное обновление, очищаем кэш API для этой даты
+        if (force) {
+          await apiService.clearCache(`nutrition:${date}`);
+        }
+
+        const response = await apiService.getNutritionByDate(token, date, force);
 
         if (response.success) {
           const normalized = ensureMealStructure(response.data ?? null);
@@ -134,7 +140,7 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
 
       return null;
     },
-    [authToken, dailyNutrition, ensureMealStructure, loadAuthToken]
+    [authToken, ensureMealStructure, loadAuthToken]
   );
 
   const refreshDate = useCallback(
@@ -265,10 +271,15 @@ export const NutritionProvider: React.FC<NutritionProviderProps> = ({ children }
   // Токен должен быть загружен через OnboardingContext
   // Если токена нет - это нормально (пользователь не авторизован)
 
+  const isFirstRender = React.useRef(true);
+
   useEffect(() => {
-    if (!authToken) {
+    // Очищаем кэш только если токен БЫЛ и СТАЛ null (логаут), 
+    // но не при первой загрузке приложения, пока токен еще подгружается
+    if (!authToken && !isFirstRender.current) {
       clearNutritionCache();
     }
+    isFirstRender.current = false;
   }, [authToken, clearNutritionCache]);
 
   const value = useMemo<NutritionContextValue>(

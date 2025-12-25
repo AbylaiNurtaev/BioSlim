@@ -192,6 +192,11 @@ const CaloriesModeScreen = () => {
         const result = await registerWithApple(nutrition);
         if (result.success) {
           setIsNewUserInOnboarding(false);
+          // После успешной регистрации переходим на главный экран
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Main' }],
+          });
         } else {
           Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Apple');
         }
@@ -219,11 +224,21 @@ const CaloriesModeScreen = () => {
         const result = await registerUser(registrationData);
         if (result.success) {
           setIsNewUserInOnboarding(false);
+          // После успешной регистрации переходим на главный экран
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Main' }],
+          });
         }
       } else {
         const result = await registerWithGoogle(nutrition);
         if (result.success) {
           setIsNewUserInOnboarding(false);
+          // После успешной регистрации переходим на главный экран
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Main' }],
+          });
         } else {
           Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Google');
         }

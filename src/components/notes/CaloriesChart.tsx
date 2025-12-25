@@ -16,10 +16,11 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CONTAINER_PADDING = 20;
 const CHART_PADDING = 25;
 const BAR_WIDTH = 16; // Ширина баров из SVG
-const BAR_HEIGHT = 146; // Максимальная высота баров из SVG
+const BAR_HEIGHT = 146; // Высота всего бара (включая отступ под номер дня)
 const BAR_BORDER_RADIUS = 8; // BorderRadius из SVG
 const BAR_SPACING = (SCREEN_WIDTH - CONTAINER_PADDING * 2 - CHART_PADDING * 2 - BAR_WIDTH * 10) / 9; // Отступы между 10 барами
 const EMPTY_COLOR = '#E9EDF7'; // Серый цвет для пустых баров
+const FILLABLE_BAR_HEIGHT = BAR_HEIGHT - 20; // Учёт отступа под номер дня
 
 const CaloriesChart: React.FC<CaloriesChartProps> = ({
   data,
@@ -58,8 +59,19 @@ const CaloriesChart: React.FC<CaloriesChartProps> = ({
     return days;
   }, [data]);
   
-  // Используем целевые калории как максимальное значение для разметки
-  const maxCalories = targetCalories || 2000;
+  const highestRecordedCalories = React.useMemo(
+    () => chartData.reduce((max, item) => Math.max(max, item.totalCalories || 0), 0),
+    [chartData]
+  );
+
+  // Максимум для масштабирования берём либо целевой, либо фактический, но не меньше 1
+  const scaleMaxCalories = Math.max(highestRecordedCalories, targetCalories || 0, 1);
+
+  // Доля целевых калорий в масштабе (ограничиваем 100%)
+  const targetPercentage =
+    targetCalories > 0 ? Math.min(targetCalories / scaleMaxCalories, 1) : 0;
+
+  const showTargetLine = targetCalories > 0 && scaleMaxCalories > 0;
 
   // Цвета в зависимости от пола
   const accentColor = isFemale ? '#EC4899' : '#FF9100'; // Розовый для женщин, оранжевый для мужчин
@@ -131,13 +143,10 @@ const CaloriesChart: React.FC<CaloriesChartProps> = ({
 
   // Вычисляем высоту заполнения бара
   const getBarFillHeight = (calories: number) => {
-    if (maxCalories === 0 || calories === 0) return 0;
-    const percentage = Math.min(calories / maxCalories, 1); // Ограничиваем максимум 100%
-    return Math.max(percentage * BAR_HEIGHT, 0);
+    if (scaleMaxCalories === 0 || calories === 0) return 0;
+    const percentage = Math.min(calories / scaleMaxCalories, 1);
+    return percentage * FILLABLE_BAR_HEIGHT;
   };
-
-  // Вычисляем позицию разметки (целевые калории)
-  const markerHeight = BAR_HEIGHT; // Разметка на максимальной высоте (100% от целевых калорий)
 
   if (isLoading) {
     return (
@@ -204,7 +213,14 @@ const CaloriesChart: React.FC<CaloriesChartProps> = ({
         <View style={styles.chartContainer}>
           <View style={styles.chartGraphic}>
             {/* Разметка целевых калорий */}
-            <View style={styles.markerLine} />
+            {showTargetLine && (
+              <View
+                style={[
+                  styles.markerLine,
+                  { top: Math.max(0, (1 - targetPercentage) * FILLABLE_BAR_HEIGHT) },
+                ]}
+              />
+            )}
             
             {chartData.map((item, index) => {
               const fillHeight = getBarFillHeight(item.totalCalories);
@@ -365,7 +381,7 @@ const styles = StyleSheet.create({
     bottom: 20, // Оставляем место для числа дня
     left: 0,
     minHeight: 0,
-    maxHeight: BAR_HEIGHT-20,
+    maxHeight: FILLABLE_BAR_HEIGHT,
   },
   dayNumber: {
     position: 'absolute',

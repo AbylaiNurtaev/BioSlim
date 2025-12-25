@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform, Linking, Alert, Image, Dimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS } from '../constants/colors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLanguage } from '../context/LanguageContext';
+import { getDeviceHealthApp, getAllHealthApps } from '../utils/deviceHealth';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -17,11 +18,16 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
   const { t } = useLanguage();
   
   // Определяем название платформы здоровья в зависимости от ОС
-  const healthPlatformName = Platform.OS === 'ios' 
-    ? t('notes.health.title') 
-    : Platform.OS === 'android' 
-    ? t('notes.health.titleAndroid') 
-    : 'Health';
+  const healthPlatformName = useMemo(() => {
+    if (Platform.OS === 'ios') {
+      return t('notes.health.title');
+    }
+    if (Platform.OS === 'android') {
+      const deviceHealthApp = getDeviceHealthApp();
+      return deviceHealthApp.displayName;
+    }
+    return 'Health';
+  }, [t]);
 
   const navigateToNext = (permission: boolean) => {
     setHealthPermission(permission);
@@ -109,76 +115,52 @@ const WorkoutSurvey1Screen = ({ navigation, route }: WorkoutSurvey1ScreenProps) 
         }
       } else if (Platform.OS === 'android') {
         // Для Android открываем соответствующее приложение здоровья
-        const brand = (Platform.constants as any)?.Brand?.toLowerCase() || '';
-        const manufacturer = (Platform.constants as any)?.Manufacturer?.toLowerCase() || '';
-        const deviceInfo = `${brand} ${manufacturer}`.toLowerCase();
-        
-        const healthApps = [
-          { 
-            check: () => deviceInfo.includes('samsung') || deviceInfo.includes('galaxy'),
-            package: 'com.samsung.shealth',
-            name: 'Samsung Health'
-          },
-          { 
-            check: () => deviceInfo.includes('xiaomi') || deviceInfo.includes('redmi') || deviceInfo.includes('mi '),
-            package: 'com.mi.health',
-            name: 'Mi Health'
-          },
-          { 
-            check: () => deviceInfo.includes('huawei') || deviceInfo.includes('honor'),
-            package: 'com.huawei.health',
-            name: 'Huawei Health'
-          },
-          { 
-            check: () => deviceInfo.includes('oneplus'),
-            package: 'com.oneplus.healthchecker',
-            name: 'OnePlus Health'
-          },
-          { 
-            check: () => true,
-            package: 'com.google.android.apps.fitness',
-            name: 'Google Fit'
-          },
-        ];
+        const primaryHealthApp = getDeviceHealthApp();
+        const allHealthApps = getAllHealthApps();
+
+        console.log('🏥 Попытка подключения к:', primaryHealthApp.displayName);
 
         let opened = false;
-        for (const app of healthApps) {
-          if (app.check()) {
+
+        // Сначала пробуем основное приложение
+        try {
+          const intentUrl = `intent://#Intent;package=${primaryHealthApp.package};scheme=https;end`;
+          const canOpen = await Linking.canOpenURL(intentUrl);
+          if (canOpen) {
+            await Linking.openURL(intentUrl);
+            opened = true;
+            console.log('✅ Успешно открыто:', primaryHealthApp.displayName);
+          }
+        } catch (error) {
+          console.log(`❌ Не удалось открыть ${primaryHealthApp.displayName}:`, error);
+        }
+
+        // Если не удалось, пробуем другие варианты
+        if (!opened) {
+          for (const app of allHealthApps) {
+            if (app.package === primaryHealthApp.package) continue; // Уже пробовали
+
             try {
               const intentUrl = `intent://#Intent;package=${app.package};scheme=https;end`;
               const canOpen = await Linking.canOpenURL(intentUrl);
               if (canOpen) {
                 await Linking.openURL(intentUrl);
                 opened = true;
+                console.log('✅ Успешно открыто (альтернатива):', app.displayName);
                 break;
-              } else {
-                try {
-                  await Linking.openURL(`android-app://${app.package}`);
-                  opened = true;
-                  break;
-                } catch (androidAppError) {
-                  console.log(`Не удалось открыть ${app.name}`);
-                }
               }
             } catch (error) {
-              console.log(`Ошибка при открытии ${app.name}:`, error);
+              console.log(`❌ Не удалось открыть ${app.displayName}:`, error);
             }
           }
         }
 
+        // Если ничего не получилось, показываем сообщение
         if (!opened) {
-          try {
-            await Linking.openURL('healthconnect://settings');
-          } catch (healthConnectError) {
-            try {
-              await Linking.openURL('intent://#Intent;package=com.google.android.apps.fitness;scheme=https;end');
-            } catch (googleFitError) {
-              Alert.alert(
-                'Приложение здоровья',
-                'Не удалось открыть приложение здоровья. Установите Google Fit или приложение здоровья вашего производителя.'
-              );
-            }
-          }
+          Alert.alert(
+            'Приложение здоровья',
+            `Не удалось открыть ${primaryHealthApp.displayName}. Убедитесь, что приложение установлено на вашем устройстве.`
+          );
         }
         
         navigateToNext(true);

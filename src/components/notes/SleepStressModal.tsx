@@ -11,6 +11,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
+import WheelPicker from 'react-native-wheely';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLanguage } from '../../context/LanguageContext';
 
@@ -36,10 +37,10 @@ interface Option {
 
 interface SleepStressModalProps {
   visible: boolean;
-  sleepQuality: number;
+  sleepHours: number;
   stressLevel: number;
   onClose: () => void;
-  onSave: (sleep: number, stress: number) => void;
+  onSave: (sleep: number, stress: number, hours: number) => void;
   onShowFireworks?: () => void; // Callback для запуска фейерверков
 }
 
@@ -53,13 +54,6 @@ interface HorizontalSelectorProps {
 }
 
 // --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
-// Конвертация значения 0-10 в часы сна (1-12 часов)
-const convertQualityToHours = (quality: number): number => {
-  // quality: 0-10, результат: 1-12 часов
-  // 0 -> 1ч, 10 -> 12ч
-  return 1 + (quality / 10) * 11;
-};
-
 // Конвертация часов сна (1-12) в значение 0-10
 const convertHoursToQuality = (hours: number): number => {
   // hours: 1-12, результат: 0-10
@@ -114,19 +108,46 @@ interface PickerCounterProps {
 }
 
 const PickerCounter: React.FC<PickerCounterProps> = ({ label, value, onChange, values, unit }) => {
+  // Находим индекс с защитой от -1
+  const getSelectedIndex = () => {
+    const index = values.indexOf(value);
+    // Если значение не найдено, ищем ближайшее
+    if (index === -1) {
+      // Находим ближайшее значение
+      const closest = values.reduce((prev, curr) => 
+        Math.abs(curr - value) < Math.abs(prev - value) ? curr : prev
+      );
+      return values.indexOf(closest);
+    }
+    return index;
+  };
+
   return (
     <View style={styles.pickerColumn}>
       <View style={styles.pickerBox}>
-        <Picker
-          selectedValue={value}
-          onValueChange={(v) => onChange(Number(v))}
-          style={styles.picker}
-          itemStyle={styles.pickerItem}
-        >
-          {values.map(v => (
-            <Picker.Item key={`val-${v}`} label={String(v)} value={v} />
-          ))}
-        </Picker>
+        {Platform.OS === 'ios' ? (
+          <Picker
+            selectedValue={value}
+            onValueChange={(v) => onChange(Number(v))}
+            style={styles.picker}
+            itemStyle={styles.pickerItem}
+          >
+            {values.map(v => (
+              <Picker.Item key={`val-${v}`} label={String(v)} value={v} />
+            ))}
+          </Picker>
+        ) : (
+          <WheelPicker
+            selectedIndex={getSelectedIndex()}
+            options={values.map(v => String(v))}
+            onChange={(index) => onChange(values[index])}
+            containerStyle={styles.wheelPickerContainer}
+            itemTextStyle={styles.wheelPickerText}
+            selectedIndicatorStyle={styles.wheelPickerIndicator}
+            itemHeight={44}
+            decelerationRate="fast"
+          />
+        )}
       </View>
       <Text style={styles.pickerUnit}>{unit}</Text>
     </View>
@@ -136,18 +157,17 @@ const PickerCounter: React.FC<PickerCounterProps> = ({ label, value, onChange, v
 
 const SleepStressModal: React.FC<SleepStressModalProps> = ({
   visible,
-  sleepQuality,
+  sleepHours,
   stressLevel,
   onClose,
   onSave,
   onShowFireworks,
 }) => {
   const { t } = useLanguage();
-  
-  // Конвертируем качество сна (0-10) в часы (1-12)
+  // Используем переданное количество часов, округляя до 0.1
   const initialSleepHours = useMemo(() => {
-    return Math.round(convertQualityToHours(sleepQuality) * 10) / 10; // Округляем до 0.1
-  }, [sleepQuality]);
+    return Math.round(sleepHours * 10) / 10;
+  }, [sleepHours]);
   
   // Конвертируем качество стресса (0-10) в значение для пикера (0-10)
   const initialStressValue = useMemo(() => {
@@ -184,8 +204,7 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
   React.useEffect(() => {
     if (visible) {
       // Обновляем значения при открытии модалки
-      const hours = Math.round(convertQualityToHours(sleepQuality) * 10) / 10;
-      setTempSleepHours(hours);
+      setTempSleepHours(initialSleepHours);
       setTempStressValue(Math.round(stressLevel));
       
       Animated.spring(modalAnimValue, {
@@ -201,7 +220,7 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
         useNativeDriver: true,
       }).start();
     }
-  }, [visible, sleepQuality, stressLevel]);
+  }, [visible, initialSleepHours, stressLevel]);
 
   const modalScale = modalAnimValue.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] });
 
@@ -215,7 +234,7 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
     if (onShowFireworks) {
       onShowFireworks();
     }
-    onSave(sleepQualityValue, stressValue);
+    onSave(sleepQualityValue, stressValue, tempSleepHours);
     onClose();
   };
 
@@ -231,11 +250,7 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView 
-            style={styles.bodyScroll}
-            contentContainerStyle={styles.body}
-            showsVerticalScrollIndicator={false}
-          >
+          <View style={styles.body}>
             {/* Эмоджи сверху */}
             <View style={styles.emojiHeader}>
               <View style={styles.emojiContainer}>
@@ -271,7 +286,7 @@ const SleepStressModal: React.FC<SleepStressModalProps> = ({
                 <Text style={styles.saveText}>{t('notes.sleepStressModal.save')}</Text>
               </LinearGradient>
             </TouchableOpacity>
-          </ScrollView>
+          </View>
         </Animated.View>
       </View>
     </Modal>
@@ -334,10 +349,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   closeText: { fontSize: 16, fontWeight: '700', color: COLORS.text },
-  bodyScroll: {
-    flexGrow: 0,
+  body: { 
+    padding: 28, 
+    paddingTop: 24,
   },
-  body: { padding: 28, paddingTop: 24 },
   emojiHeader: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -387,6 +402,21 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     color: '#111827',
+  },
+  wheelPickerContainer: {
+    width: '100%',
+    height: 44 * 5,
+  },
+  wheelPickerText: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  wheelPickerIndicator: {
+    backgroundColor: 'rgba(249, 115, 22, 0.05)',
+    borderTopWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: 'rgba(17, 24, 39, 0.1)',
   },
   pickerUnit: {
     marginTop: 12,

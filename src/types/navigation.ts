@@ -24,6 +24,7 @@ export type RootStackParamList = {
   SleepStress: undefined;
   Friends: undefined;
   AddMeal: undefined;
+  Support: undefined;
   BodyTransform: { currentWeight: number };
   BodyTransformResult: {
     originalImage: string;

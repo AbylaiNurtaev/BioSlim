@@ -91,6 +91,8 @@ const styles = StyleSheet.create({
     elevation: 2,
     overflow: 'hidden',
     position: 'relative',
+    borderWidth: 2,
+    borderColor: '#F0F0F0',
   },
   trackerCardFilled: {
     borderWidth: 2,

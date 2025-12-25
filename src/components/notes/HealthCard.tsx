@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SkeletonLoader } from '../SkeletonLoader';
 import { HealthSummary } from '../../services/mobileHealth';
 import { COLORS } from '../../constants/colors';
 import { useLanguage } from '../../context/LanguageContext';
+import { getDeviceHealthApp } from '../../utils/deviceHealth';
 
 interface HealthCardProps {
   healthSummary: HealthSummary | null;
@@ -23,8 +24,19 @@ const HealthCard: React.FC<HealthCardProps> = ({
 }) => {
   const { t } = useLanguage();
   const isHealthPlatformSupported = Platform.OS === 'ios' || Platform.OS === 'android';
-  const healthPlatformName =
-    Platform.OS === 'ios' ? t('notes.health.title') : Platform.OS === 'android' ? t('notes.health.titleAndroid') : 'Health';
+  
+  // Динамически определяем название приложения здоровья
+  const healthPlatformName = useMemo(() => {
+    if (Platform.OS === 'ios') {
+      return t('notes.health.title');
+    }
+    if (Platform.OS === 'android') {
+      const deviceHealthApp = getDeviceHealthApp();
+      console.log('🏥 Определено приложение здоровья:', deviceHealthApp.displayName);
+      return deviceHealthApp.displayName;
+    }
+    return 'Health';
+  }, [t]);
 
   const formatNumber = (num: number) => new Intl.NumberFormat('ru-RU').format(num);
 

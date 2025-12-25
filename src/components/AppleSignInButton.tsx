@@ -33,7 +33,7 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
   title = 'Войти с Apple ID',
 }) => {
   const navigation = useNavigation();
-  const { language } = useLanguage();
+  const { t, language } = useLanguage();
   const { startSSOFlow } = useSSO();
   const { getToken } = useAuth();
   const { user } = useUser();
@@ -127,11 +127,11 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
         
         // Показываем диалог для разрешения конфликта
         Alert.alert(
-          'Аккаунт уже существует',
-          'У вас уже есть аккаунт с этим email. Вы можете использовать существующий аккаунт или заменить его данными из нового входа.',
+          String(t('auth.accountExistsTitle')),
+          String(t('auth.accountExistsMessage')),
           [
             {
-              text: 'Использовать существующий аккаунт',
+              text: String(t('auth.useExistingAccount')),
               style: 'default',
               onPress: async () => {
                 console.log('✅ User chose to use existing account (Apple)');
@@ -147,24 +147,24 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
                   if (conflictResponse.success && conflictResponse.data) {
                     await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                     await loadUserProfile(conflictResponse.data.access_token);
-                    await registerDeviceNotifications(language);
+                    await registerDeviceNotifications(null, conflictResponse.data.access_token);
                     setIsNewUserInOnboarding(false);
                     console.log('✅ Account conflict resolved - using existing account (Apple)');
                     setIsLoading(false);
                     onSuccess?.();
                   } else {
                     setIsLoading(false);
-                    Alert.alert('Ошибка', conflictResponse.error || 'Ошибка входа в существующий аккаунт');
+                    Alert.alert(String(t('auth.errorLogin')), conflictResponse.error || '');
                   }
                 } catch (error) {
                   console.error('Account conflict resolution error (Apple):', error);
                   setIsLoading(false);
-                  Alert.alert('Ошибка', 'Не удалось войти в существующий аккаунт');
+                  Alert.alert(String(t('auth.errorLogin')), '');
                 }
               },
             },
             {
-              text: 'Заменить данными из нового входа',
+              text: String(t('auth.replaceWithNewData')),
               style: 'destructive',
               onPress: async () => {
                 console.log('✅ User chose to replace with new data (Apple)');
@@ -235,14 +235,14 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
                     if (conflictResponse.success && conflictResponse.data) {
                       await saveAuthToken(conflictResponse.data.access_token, conflictResponse.data.user);
                       await loadUserProfile(conflictResponse.data.access_token);
-                      await registerDeviceNotifications(language);
+                      await registerDeviceNotifications(null, conflictResponse.data.access_token);
                       setIsNewUserInOnboarding(false);
                       console.log('✅ Account conflict resolved - replaced with new data (Apple)');
                       setIsLoading(false);
                       onSuccess?.();
                     } else {
                       setIsLoading(false);
-                      Alert.alert('Ошибка', conflictResponse.error || 'Ошибка замены данных аккаунта');
+                      Alert.alert(String(t('auth.errorReplace')), conflictResponse.error || '');
                     }
                   } else {
                     // Данных опроса нет - сохраняем данные и отправляем на опрос
@@ -278,13 +278,13 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
                       }, 100);
                     } else {
                       setIsLoading(false);
-                      Alert.alert('Ошибка', 'Не удалось получить email для регистрации');
+                      Alert.alert(String(t('auth.errorReplace')), '');
                     }
                   }
                 } catch (error) {
                   console.error('Account conflict resolution error (Apple):', error);
                   setIsLoading(false);
-                  Alert.alert('Ошибка', 'Не удалось начать регистрацию');
+                  Alert.alert(String(t('auth.errorReplace')), '');
                 }
               },
             },

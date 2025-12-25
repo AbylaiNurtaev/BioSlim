@@ -23,6 +23,14 @@ import {
 } from '../components/notes';
 import Fireworks from '../components/notes/Fireworks';
 import { DailyCaloriesData } from '../services/api';
+import { getDeviceHealthApp, getAllHealthApps } from '../utils/deviceHealth';
+
+const areDailyCaloriesEqual = (a: DailyCaloriesData[], b: DailyCaloriesData[]) =>
+  a.length === b.length &&
+  a.every((item, index) => {
+    const other = b[index];
+    return other && item.date === other.date && item.totalCalories === other.totalCalories;
+  });
 
 const NotesScreen = ({ navigation }: any) => {
   const { authToken, userProfile, loadAuthToken } = useOnboarding();
@@ -47,6 +55,7 @@ const NotesScreen = ({ navigation }: any) => {
   // Для 7 часов: value = ((7 - 4) / 6) * 10 = 5
   // Используем значение, которое даст 7 часов в модальном окне: 5.5
   const [tempSleepQuality, setTempSleepQuality] = useState(5.5); // 7 часов (через convertQualityToHours)
+  const [tempSleepHours, setTempSleepHours] = useState(7);
   const [tempStressLevel, setTempStressLevel] = useState(3); // стресс 3
   const [showFireworks, setShowFireworks] = useState(false);
   const waterAnimValue = useRef(new Animated.Value(0)).current;
@@ -178,89 +187,54 @@ const NotesScreen = ({ navigation }: any) => {
       // Для iOS ведем на страницу подключения Apple Health
       navigation.navigate('WorkoutSurvey1', { fromNotes: true });
     } else if (Platform.OS === 'android') {
-      // Для Android определяем производителя и открываем соответствующее приложение здоровья
-      const brand = (Platform.constants as any)?.Brand?.toLowerCase() || '';
-      const manufacturer = (Platform.constants as any)?.Manufacturer?.toLowerCase() || '';
-      const deviceInfo = `${brand} ${manufacturer}`.toLowerCase();
-      
-      // Маппинг производителей на приложения здоровья
-      const healthApps = [
-        // Samsung
-        { 
-          check: () => deviceInfo.includes('samsung') || deviceInfo.includes('galaxy'),
-          package: 'com.samsung.shealth',
-          name: 'Samsung Health'
-        },
-        // Xiaomi
-        { 
-          check: () => deviceInfo.includes('xiaomi') || deviceInfo.includes('redmi') || deviceInfo.includes('mi '),
-          package: 'com.mi.health',
-          name: 'Mi Health'
-        },
-        // Huawei
-        { 
-          check: () => deviceInfo.includes('huawei') || deviceInfo.includes('honor'),
-          package: 'com.huawei.health',
-          name: 'Huawei Health'
-        },
-        // OnePlus
-        { 
-          check: () => deviceInfo.includes('oneplus'),
-          package: 'com.oneplus.healthchecker',
-          name: 'OnePlus Health'
-        },
-        // Google Fit (универсальный вариант)
-        { 
-          check: () => true, // Всегда доступен как fallback
-          package: 'com.google.android.apps.fitness',
-          name: 'Google Fit'
-        },
-      ];
+      // Для Android определяем основное приложение здоровья устройства
+      const primaryHealthApp = getDeviceHealthApp();
+      const allHealthApps = getAllHealthApps();
 
-      // Пытаемся открыть приложение здоровья в зависимости от производителя
+      console.log('🏥 Попытка подключения к:', primaryHealthApp.displayName);
+
+      // Пытаемся открыть основное приложение здоровья для устройства
       let opened = false;
-      for (const app of healthApps) {
-        if (app.check()) {
+
+      // Сначала пробуем основное приложение
+      try {
+        const intentUrl = `intent://#Intent;package=${primaryHealthApp.package};scheme=https;end`;
+        const canOpen = await Linking.canOpenURL(intentUrl);
+        if (canOpen) {
+          await Linking.openURL(intentUrl);
+          opened = true;
+          console.log('✅ Успешно открыто:', primaryHealthApp.displayName);
+        }
+      } catch (error) {
+        console.log(`❌ Не удалось открыть ${primaryHealthApp.displayName}:`, error);
+      }
+
+      // Если не удалось, пробуем другие варианты
+      if (!opened) {
+        for (const app of allHealthApps) {
+          if (app.package === primaryHealthApp.package) continue; // Уже пробовали
+
           try {
-            // Пытаемся открыть через intent
             const intentUrl = `intent://#Intent;package=${app.package};scheme=https;end`;
             const canOpen = await Linking.canOpenURL(intentUrl);
             if (canOpen) {
               await Linking.openURL(intentUrl);
               opened = true;
+              console.log('✅ Успешно открыто (альтернатива):', app.displayName);
               break;
-            } else {
-              // Пытаемся открыть через android-app
-              try {
-                await Linking.openURL(`android-app://${app.package}`);
-                opened = true;
-                break;
-              } catch (androidAppError) {
-                console.log(`Не удалось открыть ${app.name}`);
-              }
             }
           } catch (error) {
-            console.log(`Ошибка при открытии ${app.name}:`, error);
+            console.log(`❌ Не удалось открыть ${app.displayName}:`, error);
           }
         }
       }
 
+      // Если ничего не получилось, показываем сообщение
       if (!opened) {
-        // Если не удалось открыть специфичное приложение, пытаемся открыть Google Fit или Health Connect
-        try {
-          // Пытаемся открыть Health Connect
-          await Linking.openURL('healthconnect://settings');
-        } catch (healthConnectError) {
-          // Если Health Connect недоступен, открываем Google Fit
-          try {
-            await Linking.openURL('intent://#Intent;package=com.google.android.apps.fitness;scheme=https;end');
-          } catch (googleFitError) {
-            Alert.alert(
-              'Приложение здоровья',
-              'Не удалось открыть приложение здоровья. Установите Google Fit или приложение здоровья вашего производителя.'
-            );
-          }
-        }
+        Alert.alert(
+          t('notes.health.connect') as string || 'Приложение здоровья',
+          `Не удалось открыть ${primaryHealthApp.displayName}. Убедитесь, что приложение установлено на вашем устройстве.`
+        );
       }
     }
   }, [navigation, t]);
@@ -290,19 +264,17 @@ const NotesScreen = ({ navigation }: any) => {
 
       setIsLoadingWater(true);
       try {
-        console.log('🔵 Загружаем гидратацию для даты:', formatDateForAPI(selectedDate));
-        const hydrationResult = await apiService.getHydrationDaily(authToken, formatDateForAPI(selectedDate));
+        const dateStr = formatDateForAPI(selectedDate);
+        console.log('🔵 Загружаем гидратацию для даты:', dateStr);
+        const hydrationResult = await apiService.getHydrationDaily(authToken, dateStr);
         
         console.log('🔵 Ответ API гидратации:', JSON.stringify(hydrationResult, null, 2));
-        console.log('🔵 hydrationResult.success:', hydrationResult.success);
-        console.log('🔵 hydrationResult.data:', hydrationResult.data);
         
         if (hydrationResult.success && hydrationResult.data) {
-          // API возвращает вложенную структуру: { success: true, data: { data: { totalWaterMl: 300 } } }
+          // Бэкенд возвращает: { success: true, data: { totalWaterMl: 1250, userId: "...", date: "2025-12-24" } }
           const actualData = (hydrationResult.data as any).data || hydrationResult.data;
           const totalMl = actualData.totalWaterMl || 0;
-          console.log('✅ Установлено значение воды:', totalMl, 'мл (из totalWaterMl)');
-          console.log('✅ actualData:', actualData);
+          console.log('✅ Установлено значение воды:', totalMl, 'мл');
           setWaterIntake(totalMl);
           setTempWaterIntake(totalMl);
         } else {
@@ -312,7 +284,7 @@ const NotesScreen = ({ navigation }: any) => {
           setTempWaterIntake(0);
         }
       } catch (error) {
-        console.error('❌ Error loading hydration for date:', error);
+        console.error('❌ Ошибка загрузки гидратации для даты:', error);
         // При ошибке тоже устанавливаем 0
         setWaterIntake(0);
         setTempWaterIntake(0);
@@ -349,24 +321,29 @@ const NotesScreen = ({ navigation }: any) => {
     dinner: require('../../assets/icons/night.png'),
   };
 
-  const loadDailyCalories = useCallback(async () => {
+  const loadDailyCalories = useCallback(async (silent = false) => {
     if (!authToken) return;
 
-    setIsLoadingCalories(true);
+    if (!silent) {
+      setIsLoadingCalories(true);
+    }
 
     try {
       const result = await apiService.getDailyCalories(authToken, 10);
 
       if (result.success && result.data) {
-        setDailyCalories(result.data);
+        const nextData = result.data;
+        setDailyCalories((prev) => (areDailyCaloriesEqual(prev, nextData) ? prev : nextData));
       } else {
-        setDailyCalories([]);
+        setDailyCalories((prev) => (prev.length === 0 ? prev : []));
       }
     } catch (error) {
       console.error('Error loading daily calories:', error);
       setDailyCalories([]);
     } finally {
-      setIsLoadingCalories(false);
+      if (!silent) {
+        setIsLoadingCalories(false);
+      }
     }
   }, [authToken]);
 
@@ -447,11 +424,14 @@ const NotesScreen = ({ navigation }: any) => {
       if (cachedData && cachedData.sleepHours && cachedData.stressLevel) {
         const sleepQuality = convertSleepHoursToQuality(cachedData.sleepHours);
         const stressLevel = convertStressLevelToValue(cachedData.stressLevel);
+        const parsedHours = parseFloat(cachedData.sleepHours);
         setTempSleepQuality(sleepQuality);
+        setTempSleepHours(!isNaN(parsedHours) ? Math.round(parsedHours * 10) / 10 : 7);
         setTempStressLevel(stressLevel);
       } else {
         // Сбрасываем значения на дефолтные если данных нет (7 часов сна, стресс 3)
         setTempSleepQuality(5.5); // 7 часов через convertQualityToHours
+        setTempSleepHours(7);
         setTempStressLevel(3);
       }
     } else if (!isInitialLoad && authToken) {
@@ -472,23 +452,28 @@ const NotesScreen = ({ navigation }: any) => {
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
       if (!isInitialLoad) {
-        loadWellnessData();
-        getNutritionByDate(dateKey, true);
-        // Также загружаем данные за сегодня для графика калорий
-        const todayKey = formatDateForAPI(new Date());
-        if (todayKey !== dateKey) {
-          getNutritionByDate(todayKey, true);
+        // Загружаем данные велнеса только если их нет в кэше, чтобы избежать лишних перерисовок
+        if (!wellnessDataCache[dateKey]) {
+          loadWellnessData();
         }
-        // НЕ перезагружаем dailyCalories - они обновятся автоматически из nutrition
+        
+        // Питание загружаем только если его нет, либо оно еще грузится
+        if (dailyNutrition[dateKey] === undefined) {
+          getNutritionByDate(dateKey); 
+        }
+        
+        // Обновляем график калорий в фоновом режиме (бесшумно)
+        loadDailyCalories(true);
+        
         // Синхронизируем данные Health при возврате (например, после подключения)
         syncAppleHealth();
-        // Обновляем графики при возврате на экран
+        // Обновляем графики при возврате на экран (это вызовет обновление графиков внутри WellnessCharts)
         setWellnessRefreshTrigger(prev => prev + 1);
       }
     });
 
     return unsubscribe;
-  }, [navigation, dateKey, getNutritionByDate, isInitialLoad, syncAppleHealth]);
+  }, [navigation, dateKey, getNutritionByDate, isInitialLoad, syncAppleHealth, wellnessDataCache, dailyNutrition, loadDailyCalories]);
 
   function formatDateForAPI(date: Date) {
     // Используем локальные методы вместо toISOString(), чтобы избежать проблем с часовыми поясами
@@ -499,33 +484,33 @@ const NotesScreen = ({ navigation }: any) => {
   }
 
   // Преобразование значений для API
-  const convertStressLevelToAPI = (value: number): 'низкий' | 'средний' | 'высокий' => {
-    if (value >= 7) return 'высокий';
-    if (value >= 3) return 'средний';
-    return 'низкий';
+  const convertStressLevelToAPI = (value: number): number => {
+    const normalized = Math.max(0, Math.min(10, value));
+    return Math.round(normalized);
   };
 
   // Преобразование данных из API в формат 0-10
   const convertSleepHoursToQuality = (sleepHours: string): number => {
     const hours = parseFloat(sleepHours);
-    if (isNaN(hours)) return 5.5; // Дефолт: 7 часов через convertQualityToHours
-    // Преобразуем часы (4-10) в значение 0-10
-    const value = ((hours - 4) / 6) * 10;
+    if (isNaN(hours)) return 5.5;
+    const value = ((hours - 1) / 11) * 10;
     return Math.round(Math.max(0, Math.min(10, value)));
   };
 
-  const convertStressLevelToValue = (stressLevel: string): number => {
-    const level = stressLevel.toLowerCase();
-    if (level.includes('высок') || level.includes('паник')) return 8;
-    if (level.includes('стресс')) return 7;
-    if (level.includes('напряж')) return 6;
-    if (level.includes('средн') || level.includes('норм')) return 4;
-    if (level.includes('расслаб')) return 2;
-    return 0; // низкий / спокоен
+  const convertStressLevelToValue = (stressLevel: string | number): number => {
+    const parsed =
+      typeof stressLevel === 'number' ? stressLevel : parseFloat(stressLevel || '');
+    if (Number.isNaN(parsed)) return 0;
+    const clamped = Math.max(0, Math.min(10, parsed));
+    return Math.round(clamped);
   };
 
   const loadWellnessData = async () => {
-    setIsLoadingWellness(true);
+    // Показываем индикатор загрузки только если данных для этой даты еще нет в кэше
+    if (!wellnessDataCache[dateKey]) {
+      setIsLoadingWellness(true);
+    }
+    
     try {
       console.log('Loading wellness data for date:', dateKey);
       
@@ -562,7 +547,7 @@ const NotesScreen = ({ navigation }: any) => {
         // Проверяем разные возможные структуры ответа
         const wellnessLog = (result.data as any)?.data || result.data;
         
-        if (wellnessLog && wellnessLog.sleepHours && wellnessLog.stressLevel) {
+          if (wellnessLog && wellnessLog.sleepHours && wellnessLog.stressLevel) {
           console.log('Wellness data loaded:', wellnessLog);
           setWellnessData(wellnessLog);
           setWellnessDataCache((prev) => ({ ...prev, [dateKey]: wellnessLog }));
@@ -572,6 +557,8 @@ const NotesScreen = ({ navigation }: any) => {
           const stressLevel = convertStressLevelToValue(wellnessLog.stressLevel);
           setTempSleepQuality(sleepQuality);
           setTempStressLevel(stressLevel);
+            const parsedSyncHours = parseFloat(wellnessLog.sleepHours);
+            setTempSleepHours(!isNaN(parsedSyncHours) ? Math.round(parsedSyncHours * 10) / 10 : 7);
         } else {
           console.log('No wellness data for this date or invalid structure');
           setWellnessData(null);
@@ -579,6 +566,7 @@ const NotesScreen = ({ navigation }: any) => {
           // Сбрасываем значения на дефолтные (7 часов сна, стресс 3)
           setTempSleepQuality(5.5); // 7 часов через convertQualityToHours
           setTempStressLevel(3);
+            setTempSleepHours(7);
         }
       } else {
         // Обработка ошибок, включая 403
@@ -593,6 +581,7 @@ const NotesScreen = ({ navigation }: any) => {
         // Сбрасываем значения на дефолтные
         setTempSleepQuality(7);
         setTempStressLevel(3);
+        setTempSleepHours(7);
       }
     } catch (error) {
       console.error('Error loading wellness data:', error);
@@ -601,6 +590,7 @@ const NotesScreen = ({ navigation }: any) => {
       // Сбрасываем значения на дефолтные
       setTempSleepQuality(7);
       setTempStressLevel(3);
+      setTempSleepHours(7);
     } finally {
       setIsLoadingWellness(false);
     }
@@ -614,8 +604,9 @@ const NotesScreen = ({ navigation }: any) => {
     // Проверяем наличие данных в wellnessData или кэше
     const hasDataFromAPI = !!(wellnessData && wellnessData.sleepHours && wellnessData.stressLevel);
     
-    // Используем tempSleepQuality и tempStressLevel если есть данные из API или пользователь отметил
-    if (hasDataFromAPI || tempSleepQuality !== 7 || tempStressLevel !== 3) {
+    // Показываем данные ТОЛЬКО если они реально есть из API
+    // НЕ показываем дефолтные значения как "отмеченные"
+    if (hasDataFromAPI) {
       // Определяем эмодзи и текст на основе значений 0-10
       const getSleepEmoji = (value: number) => {
         if (value >= 9) return '🌟';
@@ -652,29 +643,8 @@ const NotesScreen = ({ navigation }: any) => {
       };
     }
 
-    if (!wellnessData || !wellnessData.sleepHours || !wellnessData.stressLevel) {
-      return { text: t('notes.sleepStressClickToRate'), emoji: '😴', color: COLORS.textLight, hasData: false };
-    }
-
-    const sleep = parseFloat(wellnessData.sleepHours);
-    const stress = wellnessData.stressLevel;
-
-    // Проверяем корректность данных
-    if (isNaN(sleep) || !stress) {
-      return { text: 'Нажмите для оценки', emoji: '😴', color: COLORS.textLight, hasData: false };
-    }
-
-    // Определяем эмодзи на основе данных
-    let emoji = '😴';
-    if (sleep < 6) emoji = '😪';
-    else if (sleep >= 7 && sleep <= 8 && stress === 'низкий') emoji = '😊';
-    
-    return {
-      text: t('notes.wellnessFormat').replace('{sleep}', sleep.toString()).replace('{stress}', stress),
-      emoji: emoji,
-      color: COLORS.text,
-      hasData: true,
-    };
+    // Если данных нет из API - показываем placeholder
+    return { text: t('notes.sleepStressClickToRate'), emoji: '😴', color: COLORS.textLight, hasData: false };
   };
 
   const CalendarDay = ({ date, dayLabel, index }: { date: Date; dayLabel: string; index: number }) => {
@@ -740,18 +710,18 @@ const NotesScreen = ({ navigation }: any) => {
   const getTipText = () => {
     let tipText = t('notes.tipDefault');
 
-    if (wellnessData && wellnessData.sleepHours && wellnessData.stressLevel) {
+    if (wellnessData && wellnessData.sleepHours && wellnessData.stressLevel !== undefined) {
       const sleep = parseFloat(wellnessData.sleepHours);
-      const stress = wellnessData.stressLevel;
+      const stress = convertStressLevelToValue(wellnessData.stressLevel);
 
-      if (!isNaN(sleep) && stress) {
-        if (sleep < 7) {
-          tipText = t('notes.tipSleep');
-        } else if (stress === 'высокий' || stress === 'high' || stress === 'жоғары') {
-          tipText = t('notes.tipStress');
-        } else if (sleep < 6 && (stress === 'высокий' || stress === 'high' || stress === 'жоғары')) {
+      if (!isNaN(sleep) && !Number.isNaN(stress)) {
+        if (sleep < 6 && stress >= 7) {
           tipText = t('notes.tipLowSleepStress');
-        } else if (sleep >= 7 && (stress === 'низкий' || stress === 'low' || stress === 'төмен')) {
+        } else if (sleep < 7) {
+          tipText = t('notes.tipSleep');
+        } else if (stress >= 7) {
+          tipText = t('notes.tipStress');
+        } else if (sleep >= 7 && stress <= 3) {
           tipText = t('notes.tipGreat');
         } else {
           tipText = t('notes.tipGood');
@@ -1020,11 +990,33 @@ const NotesScreen = ({ navigation }: any) => {
           date: dateStr 
         });
         console.log('✅ Вода успешно сохранена. Ответ:', JSON.stringify(response, null, 2));
-        // Сразу обновляем графики после успешного сохранения
+        
+        // Очищаем кэш wellness данных и гидратации для обновления графиков
+        await apiService.clearCache('wellness:month-summary');
+        await apiService.clearCache('hydration');
+        
+        // Небольшая задержка для синхронизации с бэкендом
+        await new Promise(resolve => setTimeout(resolve, 300));
+        
+        // Перезагружаем данные гидратации для текущей даты
+        try {
+          const hydrationResult = await apiService.getHydrationDaily(authToken, dateStr);
+          if (hydrationResult.success && hydrationResult.data) {
+            const actualData = (hydrationResult.data as any).data || hydrationResult.data;
+            const totalMl = actualData.totalWaterMl || 0;
+            setWaterIntake(totalMl);
+            setTempWaterIntake(totalMl);
+          }
+        } catch (error) {
+          console.error('❌ Ошибка перезагрузки данных гидратации:', error);
+        }
+        
+        // Обновляем графики после успешного сохранения
         setWellnessRefreshTrigger(prev => prev + 1);
       } catch (error) {
         console.error('❌ Ошибка сохранения воды:', error);
-        // При ошибке можно показать уведомление, но UI уже обновлен
+        // При ошибке откатываем изменения UI
+        setWaterIntake(waterIntake);
       }
     } else {
       console.log('⚠️ Разница = 0 или нет токена, запрос не отправляется');
@@ -1197,20 +1189,21 @@ const NotesScreen = ({ navigation }: any) => {
 
         <SleepStressModal
           visible={showSleepStressModal}
-          sleepQuality={tempSleepQuality}
+          sleepHours={tempSleepHours}
           stressLevel={tempStressLevel}
           onClose={() => setShowSleepStressModal(false)}
-          onSave={async (sleep, stress) => {
+          onSave={async (sleep, stress, hours) => {
             setTempSleepQuality(sleep);
+            setTempSleepHours(hours);
             setTempStressLevel(stress);
             
             // Сохраняем на сервер через API
             if (authToken) {
               try {
-                const sleepHours = sleep.toFixed(1); // Используем значение напрямую как часы
+                const sleepHours = hours.toFixed(1);
                 const stressLevel = convertStressLevelToAPI(stress);
                 
-                console.log('Saving wellness data:', { date: dateKey, sleepHours, stressLevel });
+                console.log('💤 Сохранение wellness данных:', { date: dateKey, sleepHours, stressLevel });
                 
                 const result = await apiService.logWellness(authToken, {
                   date: dateKey,
@@ -1220,19 +1213,25 @@ const NotesScreen = ({ navigation }: any) => {
                 
                 if (result.success && result.data) {
                   const wellnessLog = (result.data as any)?.data || result.data;
-                  console.log('✅ Wellness data saved successfully:', wellnessLog);
+                  console.log('✅ Wellness данные успешно сохранены:', wellnessLog);
                   
                   // Обновляем локальное состояние
                   setWellnessData(wellnessLog);
                   setWellnessDataCache((prev) => ({ ...prev, [dateKey]: wellnessLog }));
                   
-                  // Сразу обновляем графики после успешного сохранения
+                  // Очищаем кэш для обновления графиков
+                  await apiService.clearCache('wellness:month-summary');
+                  
+                  // Небольшая задержка для синхронизации с бэкендом
+                  await new Promise(resolve => setTimeout(resolve, 300));
+                  
+                  // Обновляем графики после успешного сохранения
                   setWellnessRefreshTrigger(prev => prev + 1);
                 } else {
-                  console.error('❌ Failed to save wellness data:', result);
+                  console.error('❌ Не удалось сохранить wellness данные:', result);
                 }
               } catch (error) {
-                console.error('❌ Error saving wellness data:', error);
+                console.error('❌ Ошибка сохранения wellness данных:', error);
               }
             }
           }}

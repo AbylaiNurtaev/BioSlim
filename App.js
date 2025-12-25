@@ -59,6 +59,7 @@ import MacrosResultScreen from './src/screens/MacrosResultScreen';
 import WaterResultScreen from './src/screens/WaterResultScreen';
 import SaveDataScreen from './src/screens/SaveDataScreen';
 import GoogleSignUpLoadingScreen from './src/screens/GoogleSignUpLoadingScreen';
+import SupportScreen from './src/screens/SupportScreen';
 
 // Main Tab Navigator
 import MainTabNavigator from './src/navigation/MainTabNavigator';
@@ -111,6 +112,7 @@ const RootStack = ({ initialRouteName }) => (
     <Stack.Screen name="AddManualMeal" component={AddManualMealScreen} />
     <Stack.Screen name="FoodAnalysis" component={FoodAnalysisScreen} />
     <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+    <Stack.Screen name="Support" component={SupportScreen} />
     <Stack.Screen name="WorkoutSurvey1" component={WorkoutSurvey1Screen} />
     <Stack.Screen name="WorkoutSurvey2" component={WorkoutSurvey2Screen} />
     <Stack.Screen name="WorkoutSurvey3" component={WorkoutSurvey3Screen} />

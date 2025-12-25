@@ -48,7 +48,10 @@ const WellnessCharts: React.FC<WellnessChartsProps> = ({ authToken, refreshTrigg
   const loadWellnessData = async () => {
     if (!authToken) return;
 
-    setIsLoading(true);
+    // Показываем индикатор загрузки только если данных еще нет ВООБЩЕ
+    if (allData.length === 0) {
+      setIsLoading(true);
+    }
     try {
       const today = new Date();
       const startDate = new Date(today);
@@ -66,12 +69,12 @@ const WellnessCharts: React.FC<WellnessChartsProps> = ({ authToken, refreshTrigg
       const result = await apiService.getWellnessMonthSummary(authToken, currentMonth);
 
       if (result.success && result.data) {
-        // Обрабатываем данные - result.data может быть массивом
+        // Обрабатываем данные - result.data может быть массивом или вложенным объектом
         const wellnessArray = Array.isArray(result.data) ? result.data : (result.data as any)?.data || [];
         
         console.log('✅ Wellness data loaded:', wellnessArray.length, 'entries');
 
-        // Создаем массив всех дат в диапазоне
+        // Создаем массив всех дат в диапазоне (последние 30 дней)
         const allDates: string[] = [];
         const currentDate = new Date(startDate);
         while (currentDate <= today) {
@@ -82,19 +85,15 @@ const WellnessCharts: React.FC<WellnessChartsProps> = ({ authToken, refreshTrigg
         // Создаем мапу данных по датам
         const dataMap = new Map<string, WellnessData>();
         wellnessArray.forEach((item: any) => {
-          const sleepHours = parseFloat(item.sleepHours || '0');
-          let stressValue = 0;
+          // Бэкенд возвращает sleepHours как число, а не строку
+          const sleepHours = typeof item.sleepHours === 'number' 
+            ? item.sleepHours 
+            : parseFloat(item.sleepHours || '0');
           
-          // Преобразуем stressLevel в число (0-10)
-          // Может прийти как число или как строка
-          if (typeof item.stressLevel === 'number') {
-            stressValue = item.stressLevel;
-          } else if (typeof item.stressLevel === 'string') {
-            const stressLevel = item.stressLevel.toLowerCase();
-            if (stressLevel.includes('низк') || stressLevel === 'low' || stressLevel === 'calm' || stressLevel === 'relaxed') stressValue = 2;
-            else if (stressLevel.includes('средн') || stressLevel === 'normal' || stressLevel === 'medium') stressValue = 5;
-            else if (stressLevel.includes('высок') || stressLevel === 'high' || stressLevel === 'panic' || stressLevel === 'stress') stressValue = 8;
-          }
+          // Бэкенд возвращает stressLevel как число (0-10): низкий=2, средний=5, высокий=8
+          const stressValue = typeof item.stressLevel === 'number' 
+            ? item.stressLevel 
+            : 0;
 
           // Нормализуем дату - убираем время, оставляем только YYYY-MM-DD
           const normalizedDate = item.date.includes('T') ? item.date.split('T')[0] : item.date;

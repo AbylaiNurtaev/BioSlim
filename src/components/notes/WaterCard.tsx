@@ -16,22 +16,44 @@ const WaterCard: React.FC<WaterCardProps> = ({ waterIntake, waterGoal, onPress, 
   const { t } = useLanguage();
   const formatWater = (ml: number) => new Intl.NumberFormat('ru-RU').format(ml);
   
+  // Проценты наполнения
+  const percentage = Math.min(100, Math.max(0, (waterIntake / Math.max(1, waterGoal)) * 100));
+  
   // Проверяем, заполнена ли вода полностью
-  const isFilled = waterIntake >= waterGoal && waterGoal > 0;
+  const isFilled = percentage >= 100;
+  const hasIntake = waterIntake > 0;
   const showCheckmark = isFilled && !isLoading;
+
+  // Цвет бордера в зависимости от прогресса (от светло-серого до ярко-синего)
+  const borderColor = hasIntake 
+    ? `rgba(59, 130, 246, ${0.3 + (percentage / 100) * 0.7})` 
+    : '#F0F0F0';
 
   return (
     <TouchableOpacity 
       style={[
         styles.trackerCard,
+        { borderColor },
+        hasIntake && styles.trackerCardActive,
         showCheckmark && styles.trackerCardFilled
       ]} 
       onPress={onPress} 
       activeOpacity={0.7}
     >
+      {/* Background Fill */}
+      {hasIntake && (
+        <LinearGradient
+          colors={['#E0F2FE', '#BAE6FD']} // sky-100 to sky-200
+          style={[
+            styles.progressBackground, 
+            { height: `${percentage}%` }
+          ]}
+        />
+      )}
+
       {showCheckmark && (
         <LinearGradient
-          colors={['rgba(59, 130, 246, 0.08)', 'rgba(59, 130, 246, 0.03)']}
+          colors={['rgba(59, 130, 246, 0.08)', 'rgba(59, 130, 246, 0.02)']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.gradientOverlay}
@@ -48,7 +70,7 @@ const WaterCard: React.FC<WaterCardProps> = ({ waterIntake, waterGoal, onPress, 
       </View>
       
       <View style={styles.waterCardContent}>
-        <View style={[styles.iconContainer, showCheckmark && styles.iconContainerFilled]}>
+        <View style={[styles.iconContainer, hasIntake && styles.iconContainerActive, showCheckmark && styles.iconContainerFilled]}>
           <Image 
             source={require('../../../assets/icons/coup_of_water.png')} 
             style={styles.waterIcon}
@@ -57,10 +79,10 @@ const WaterCard: React.FC<WaterCardProps> = ({ waterIntake, waterGoal, onPress, 
         </View>
       </View>
       <View style={styles.waterStats}>
-        <Text style={[styles.waterCurrent, showCheckmark && styles.waterCurrentFilled]}>
+        <Text style={[styles.waterCurrent, hasIntake && styles.waterCurrentActive, showCheckmark && styles.waterCurrentFilled]}>
           {formatWater(waterIntake)} mL
         </Text>
-        <Text style={[styles.waterGoal, showCheckmark && styles.waterGoalFilled]}>
+        <Text style={[styles.waterGoal, hasIntake && styles.waterGoalActive, showCheckmark && styles.waterGoalFilled]}>
           / {formatWater(waterGoal)} mL
         </Text>
       </View>
@@ -70,10 +92,10 @@ const WaterCard: React.FC<WaterCardProps> = ({ waterIntake, waterGoal, onPress, 
         </View>
       ) : (
         <View style={styles.footer}>
-          <Text style={[styles.footerText, showCheckmark && styles.footerTextFilled]}>
+          <Text style={[styles.footerText, hasIntake && styles.footerTextActive, showCheckmark && styles.footerTextFilled]}>
             {showCheckmark ? t('notes.waterMarked') : t('notes.waterClick')}
           </Text>
-          <Text style={[styles.chevron, showCheckmark && styles.chevronFilled]}>›</Text>
+          <Text style={[styles.chevron, hasIntake && styles.chevronActive, showCheckmark && styles.chevronFilled]}>›</Text>
         </View>
       )}
     </TouchableOpacity>
@@ -93,14 +115,27 @@ const styles = StyleSheet.create({
     elevation: 2,
     overflow: 'hidden',
     position: 'relative',
+    borderWidth: 2,
+    borderColor: '#F0F0F0',
+  },
+  trackerCardActive: {
+    borderWidth: 2,
+    shadowColor: '#3B82F6',
+    shadowOpacity: 0.1,
   },
   trackerCardFilled: {
-    borderWidth: 2,
     borderColor: '#3B82F6', // Синий цвет для воды
     shadowColor: '#3B82F6',
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.2,
     shadowRadius: 12,
     elevation: 4,
+  },
+  progressBackground: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    opacity: 0.8,
   },
   gradientOverlay: {
     position: 'absolute',
@@ -114,6 +149,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
+    zIndex: 1,
   },
   trackerCardTitle: {
     fontSize: 16,
@@ -138,9 +174,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 16,
     height: 80,
+    zIndex: 1,
   },
   iconContainer: {
     marginBottom: 0,
+  },
+  iconContainerActive: {
+    transform: [{ scale: 1.05 }],
   },
   iconContainerFilled: {
     transform: [{ scale: 1.1 }],
@@ -153,11 +193,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
+    zIndex: 1,
   },
   waterCurrent: {
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.text,
+  },
+  waterCurrentActive: {
+    color: '#1D4ED8', // Более темный синий
   },
   waterCurrentFilled: {
     fontWeight: '800',
@@ -167,6 +211,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.textLight,
     marginLeft: 4,
+  },
+  waterGoalActive: {
+    color: '#1E40AF',
+    opacity: 0.8,
   },
   waterGoalFilled: {
     color: COLORS.text,
@@ -184,11 +232,15 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#F0F0F0',
     marginTop: 16,
+    zIndex: 1,
   },
   footerText: {
     fontSize: 12,
     color: COLORS.textLight,
     marginRight: 4,
+  },
+  footerTextActive: {
+    color: '#3B82F6',
   },
   footerTextFilled: {
     color: '#3B82F6',
@@ -197,6 +249,9 @@ const styles = StyleSheet.create({
   chevron: {
     fontSize: 16,
     color: COLORS.textLight,
+  },
+  chevronActive: {
+    color: '#3B82F6',
   },
   chevronFilled: {
     color: '#3B82F6',

@@ -119,8 +119,9 @@ const GoogleSignUpLoadingScreen = () => {
       lottieRef.current.play();
     }
 
-    // Начинаем загрузку данных, если есть токен
-    if (authToken && !isNewUserInOnboarding) {
+    // Начинаем загрузку данных, если есть токен (даже для новых пользователей)
+    if (authToken && !dataLoaded && !isLoadingData) {
+      console.log('🔄 Запускаем загрузку данных, isNewUserInOnboarding:', isNewUserInOnboarding);
       loadAllData();
     }
 
@@ -133,14 +134,27 @@ const GoogleSignUpLoadingScreen = () => {
 
       const elapsed = Date.now() - startTime;
       const minTimePassed = elapsed >= 3000; // Минимум 3 секунды
+      const maxTimeExceeded = elapsed >= 10000; // Максимум 10 секунд - принудительный переход
       const registrationComplete = authToken && !isNewUserInOnboarding;
-      const canNavigate = minTimePassed && registrationComplete && (dataLoaded || !authToken);
+      
+      // Разрешаем переход если:
+      // 1. Прошло минимум 3 секунды И (регистрация завершена И данные загружены ИЛИ нет токена)
+      // 2. ИЛИ прошло максимум 10 секунд И есть токен (принудительный переход)
+      const canNavigate = 
+        (minTimePassed && registrationComplete && (dataLoaded || !authToken)) ||
+        (maxTimeExceeded && authToken);
 
-      // Переходим на Main только если:
-      // 1. Прошло минимум 3 секунды
-      // 2. Регистрация/вход завершены
-      // 3. Данные загружены (или токена нет)
       if (canNavigate) {
+        console.log('🚀 Навигация разрешена:', {
+          elapsed,
+          minTimePassed,
+          maxTimeExceeded,
+          authToken: !!authToken,
+          isNewUserInOnboarding,
+          registrationComplete,
+          dataLoaded,
+        });
+
         setHasNavigated(true);
         clearInterval(checkInterval);
 

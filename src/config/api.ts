@@ -3,10 +3,10 @@
 import { API_URL as ENV_API_URL, WHATSAPP_PROFILE_ID as ENV_WHATSAPP_PROFILE_ID, WHATSAPP_API_KEY as ENV_WHATSAPP_API_KEY } from '@env';
 
 // Используем URL из .env файла, если он указан, иначе fallback значения
-export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
-// export const API_URL = 'https://bioback-production.up.railway.app'
-// export const API_URL = 'http://localhost:3000'
 // export const API_URL = ENV_API_URL || (__DEV__ ? 'https://honied-beulah-journalistically.ngrok-free.dev' : 'https://honied-beulah-journalistically.ngrok-free.dev');
+export const API_URL = 'http://localhost:3000'
+// export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
+// export const API_URL = 'https://bioback-production.up.railway.app'
 
 // API endpoints
 export const API_ENDPOINTS = {
@@ -19,6 +19,7 @@ export const API_ENDPOINTS = {
   GOOGLE_CHECK_EMAIL: '/auth/google/check-email',
   COMPLETE_ONBOARDING: '/auth/complete-onboarding',
   RESOLVE_ACCOUNT_CONFLICT: '/auth/resolve-account-conflict',
+  DELETE_ACCOUNT: '/auth/account',
   CALCULATE_NUTRITION: '/auth/calculate-nutrition',
   FOOD_ANALYZE: '/food/analyze',
   FOOD_ANALYZE_TEXT: '/food/analyze-text',
@@ -59,6 +60,7 @@ export const API_ENDPOINTS = {
   WORKOUT_EXERCISE_MAX_WEIGHT: (exerciseTitle: string) => `/workout/exercise/${encodeURIComponent(exerciseTitle)}/max-weight`,
   WORKOUT_EXERCISE_LAST: (exerciseTitle: string) => `/workout/exercise/${encodeURIComponent(exerciseTitle)}/last`,
   WORKOUT_EXERCISE_STATS: (exerciseTitle: string) => `/workout/exercise/${encodeURIComponent(exerciseTitle)}/stats`,
+  SUPPORT_REQUEST: '/support/request',
 };
 
 // WhatsApp API credentials

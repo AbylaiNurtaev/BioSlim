@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NavBar from '../components/NavBar';
@@ -13,19 +13,40 @@ const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const manImage = require('../../assets/menGender.webp');
 const womanImage = require('../../assets/womenGender.webp');
 
+// Blurhash плейсхолдеры для плавной загрузки
+const manBlurhash = 'LKGuwv?w8_M{~qxaxuM{8_s:Iqt7';
+const womanBlurhash = 'LRH_L0R*~qof?vofD%WB00WBRjt7';
+
 const GenderScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selectedGender, setSelectedGender] = useState(userData.gender);
-  const [manImageLoaded, setManImageLoaded] = useState(false);
-  const [womanImageLoaded, setWomanImageLoaded] = useState(false);
+  const [imagesPreloaded, setImagesPreloaded] = useState(false);
   const insets = useSafeAreaInsets();
   
   // Предзагрузка изображений в памяти при монтировании компонента
   useEffect(() => {
-    // expo-image автоматически кэширует изображения при первом использовании
-    // Для локальных ресурсов просто создаем скрытые Image компоненты для предзагрузки
-    // Это гарантирует, что изображения будут декодированы и готовы к отображению
+    // Предзагружаем изображения для более быстрого отображения
+    const preloadImages = async () => {
+      try {
+        await Promise.all([
+          Image.prefetch(manImage),
+          Image.prefetch(womanImage),
+        ]);
+        setImagesPreloaded(true);
+      } catch (error) {
+        console.log('Error preloading images:', error);
+        // Если предзагрузка не удалась, изображения всё равно загрузятся при рендере
+        setImagesPreloaded(true);
+      }
+    };
+
+    // На Android предзагрузка особенно важна
+    if (Platform.OS === 'android') {
+      preloadImages();
+    } else {
+      setImagesPreloaded(true);
+    }
   }, []);
   
   // Вычисляем доступную высоту для контента
@@ -89,23 +110,16 @@ const GenderScreen = ({ navigation }) => {
                 { height: cardHeight },
               ]}
             >
-              {/* Placeholder пока изображение загружается */}
-              {!manImageLoaded && (
-                <View style={[styles.imagePlaceholder, { backgroundColor: '#FFFFFF' }]} />
-              )}
               <Image
                 source={manImage}
-                style={[
-                  styles.genderImage,
-                  !manImageLoaded && styles.imageHidden
-                ]}
+                style={styles.genderImage}
                 contentFit="cover"
-                transition={200}
+                placeholder={Platform.OS === 'android' ? manBlurhash : undefined}
+                placeholderContentFit="cover"
+                transition={Platform.OS === 'android' ? 300 : 200}
                 cachePolicy="memory-disk"
                 priority="high"
-                onLoadStart={() => setManImageLoaded(false)}
-                onLoad={() => setManImageLoaded(true)}
-                onError={() => setManImageLoaded(true)}
+                recyclingKey={`man-gender-${cardHeight}`}
               />
             </TouchableOpacity>
           </View>
@@ -132,23 +146,16 @@ const GenderScreen = ({ navigation }) => {
                 { height: cardHeight },
               ]}
             >
-              {/* Placeholder пока изображение загружается */}
-              {!womanImageLoaded && (
-                <View style={[styles.imagePlaceholder, { backgroundColor: '#FFFFFF' }]} />
-              )}
               <Image
                 source={womanImage}
-                style={[
-                  styles.genderImage,
-                  !womanImageLoaded && styles.imageHidden
-                ]}
+                style={styles.genderImage}
                 contentFit="cover"
-                transition={200}
+                placeholder={Platform.OS === 'android' ? womanBlurhash : undefined}
+                placeholderContentFit="cover"
+                transition={Platform.OS === 'android' ? 300 : 200}
                 cachePolicy="memory-disk"
                 priority="high"
-                onLoadStart={() => setWomanImageLoaded(false)}
-                onLoad={() => setWomanImageLoaded(true)}
-                onError={() => setWomanImageLoaded(true)}
+                recyclingKey={`woman-gender-${cardHeight}`}
               />
             </TouchableOpacity>
           </View>
@@ -253,18 +260,6 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   genderImage: {
-    width: '100%',
-    height: '100%',
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  imageHidden: {
-    opacity: 0,
-  },
-  imagePlaceholder: {
     width: '100%',
     height: '100%',
     position: 'absolute',

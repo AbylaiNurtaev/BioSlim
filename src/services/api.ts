@@ -1,5 +1,6 @@
 import { API_URL, API_ENDPOINTS } from '../config/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { Language } from '../context/LanguageContext';
 import {
   authRateLimiter,
   apiRateLimiter,
@@ -214,6 +215,33 @@ class ApiService {
       await AsyncStorage.setItem(key, JSON.stringify(entry));
     } catch (error) {
       safeLog('warn', 'Failed to persist cache', { key, error: (error as Error).message });
+    }
+  }
+
+  /**
+   * Очистить кэш по паттерну ключа
+   */
+  async clearCache(pattern: string): Promise<void> {
+    try {
+      // Очищаем из памяти
+      const keysToDelete: string[] = [];
+      this.cacheMemory.forEach((_, key) => {
+        if (key.includes(pattern)) {
+          keysToDelete.push(key);
+        }
+      });
+      keysToDelete.forEach(key => this.cacheMemory.delete(key));
+
+      // Очищаем из AsyncStorage
+      const allKeys = await AsyncStorage.getAllKeys();
+      const keysToRemove = allKeys.filter(key => key.includes(CACHE_PREFIX) && key.includes(pattern));
+      if (keysToRemove.length > 0) {
+        await AsyncStorage.multiRemove(keysToRemove);
+      }
+      
+      safeLog('info', 'Cache cleared', { pattern, removedCount: keysToDelete.length + keysToRemove.length });
+    } catch (error) {
+      safeLog('warn', 'Failed to clear cache', { pattern, error: (error as Error).message });
     }
   }
 
@@ -609,6 +637,7 @@ class ApiService {
     if (profileData.speed) sanitizedData.speed = sanitizeString(profileData.speed);
     if (profileData.dietType) sanitizedData.dietType = sanitizeString(profileData.dietType);
     if (profileData.weightFluctuation) sanitizedData.weightFluctuation = sanitizeString(profileData.weightFluctuation);
+    if (profileData.age) sanitizedData.age = sanitizeNumber(profileData.age, 13, 120);
 
     return this.request<{ message: string; user: any }>(
       API_ENDPOINTS.UPDATE_PROFILE,
@@ -732,6 +761,25 @@ class ApiService {
       },
       {
         requiresAuth: false, // Не используем Authorization header, токен в теле запроса
+        isCritical: true,
+      }
+    );
+  }
+
+  /**
+   * Удалить аккаунт пользователя
+   */
+  async deleteAccount(token: string): Promise<ApiResponse<{ message: string }>> {
+    return this.request<{ message: string }>(
+      API_ENDPOINTS.DELETE_ACCOUNT,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+      {
+        requiresAuth: true,
         isCritical: true,
       }
     );
@@ -1142,7 +1190,11 @@ class ApiService {
   /**
    * Анализ еды по текстовому описанию
    */
-  async analyzeFoodText(token: string, description: string): Promise<ApiResponse<FoodAnalysisResponse>> {
+  async analyzeFoodText(
+    token: string,
+    description: string,
+    language: Language = 'ru'
+  ): Promise<ApiResponse<FoodAnalysisResponse>> {
     if (!validateTokenFormat(token)) {
       return {
         success: false,
@@ -1169,11 +1221,11 @@ class ApiService {
     return this.request<FoodAnalysisResponse>(
       API_ENDPOINTS.FOOD_ANALYZE_TEXT,
       {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-        body: JSON.stringify({ description: sanitizedDescription }),
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ description: sanitizedDescription, language }),
       },
       {
         requiresAuth: true,
@@ -1355,9 +1407,9 @@ class ApiService {
         requiresAuth: true,
         cache: {
           key: `wellness:month-summary:${month || 'current'}`,
-          ttlMs: 2 * 60 * 1000,
+          ttlMs: 30 * 1000, // Уменьшаем до 30 секунд
           persist: true,
-          strategy: 'cache-first',
+          strategy: 'network-first', // Изменяем на network-first для свежих данных
         },
       }
     );
@@ -1395,7 +1447,7 @@ class ApiService {
   /**
    * Получить питание за день
    */
-  async getNutritionByDate(token: string, date: string): Promise<ApiResponse<NutritionDailyData | null>> {
+  async getNutritionByDate(token: string, date: string, force: boolean = false): Promise<ApiResponse<NutritionDailyData | null>> {
     // Валидация токена перед запросом
     if (!token || typeof token !== 'string' || token.trim().length === 0) {
       console.error('❌ getNutritionByDate: Invalid or missing token');
@@ -1414,7 +1466,7 @@ class ApiService {
       };
     }
 
-    console.log('✅ getNutritionByDate: Token validated, length:', token.length);
+    console.log('✅ getNutritionByDate: Token validated, length:', token.length, force ? '(forced)' : '');
 
     const response = await this.request<{ success: boolean; data: NutritionDailyData | null }>(
       API_ENDPOINTS.NUTRITION_BY_DATE(date),
@@ -1430,7 +1482,7 @@ class ApiService {
           key: `nutrition:${date}`,
           ttlMs: 5 * 60 * 1000, // 5 минут для даты
           persist: true,
-          strategy: 'cache-first',
+          strategy: force ? 'network-first' : 'cache-first',
         },
       }
     );
@@ -2162,6 +2214,20 @@ class ApiService {
       }
     );
   }
+
+  async submitSupportRequest(payload: {
+    subject: string;
+    message: string;
+    contactEmail?: string;
+  }): Promise<ApiResponse<{ message?: string }>> {
+    return this.request<{ success?: boolean; message?: string }>(
+      API_ENDPOINTS.SUPPORT_REQUEST,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
 }
 
 // Типы для анализа еды
@@ -2191,10 +2257,10 @@ export interface FoodAnalysisResponse {
 
 // Типы для Wellness API
 export interface WellnessLogData {
-  date: string; // YYYY-MM-DD
-  sleepHours: string;
-  stressLevel: 'низкий' | 'средний' | 'высокий';
-  notes?: string;
+  date: string; // YYYY-MM-DD формат строго обязателен
+  sleepHours: string; // Строка с числом часов (например "7.5")
+  stressLevel: number; // Числовой уровень стресса 0-10
+  notes?: string; // Опциональные заметки
 }
 
 export interface WellnessLog {
@@ -2202,7 +2268,7 @@ export interface WellnessLog {
   userId: string;
   date: string;
   sleepHours: string;
-  stressLevel: string;
+  stressLevel: number;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -2335,7 +2401,7 @@ export interface WorkoutProgress {
 
 export interface HydrationLogInput {
   amountMl: number;
-  date?: string; // опционально, если не передать - будет сегодня
+  date: string; // YYYY-MM-DD формат строго обязателен
 }
 
 export interface HydrationDailyResponse {

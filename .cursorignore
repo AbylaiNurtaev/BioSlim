@@ -1,0 +1,58 @@
+# --- Артефакты сборки и зависимости ---
+node_modules/
+dist/
+build/
+out/
+.next/
+.nuxt/
+bin/
+obj/
+
+# --- Логи и временные файлы ---
+*.log
+logs/
+tmp/
+temp/
+.cache/
+.eslintcache
+.stylelintcache
+
+# --- Окружение и секреты (ИИ не должен их видеть ради безопасности) ---
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+__pycache__/
+
+# --- Тесты и отчеты (часто занимают много места) ---
+coverage/
+.nyc_output/
+.playwright/
+test-results/
+
+# --- Документация и медиа (ИИ редко нужно индексировать картинки) ---
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.pdf
+*.ico
+site/
+docs/  # Если вы не просите ИИ писать доку на их основе
+public/assets/
+
+# --- Конфиги IDE и системные файлы ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.git/
+
+# --- Большие данные (если работаете с ML или базами) ---
+*.csv
+*.json  # Будьте осторожны: если это конфиги — оставьте, если дампы данных — в игнор
+*.sql
+*.sqlite

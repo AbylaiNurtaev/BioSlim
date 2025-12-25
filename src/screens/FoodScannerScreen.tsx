@@ -164,7 +164,17 @@ const FoodScannerScreen = ({ navigation, route }: any) => {
   const cameraRef = useRef<any>(null);
   const routeMealType = route?.params?.mealType;
   const mealType: MealType = isValidMealType(routeMealType) ? routeMealType : getMealTypeByTime();
-  const selectedDate = route?.params?.date || new Date().toISOString().split('T')[0];
+  
+  // Используем локальную дату вместо UTC для корректной работы в разных часовых поясах
+  const getLocalDateString = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  
+  const selectedDate = route?.params?.date || getLocalDateString();
 
   // Анимация для "Scanning..."
   const scanTextAnim = useRef(new Animated.Value(0)).current;
