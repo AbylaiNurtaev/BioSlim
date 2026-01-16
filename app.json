@@ -1,5 +1,6 @@
 {
   "expo": {
+    "sdkVersion": "52.0.0",
     "name": "BioSlim",
     "slug": "calify",
     "version": "1.0.0",
@@ -18,7 +19,6 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.calify.app",
-      "deploymentTarget": "16.0",
       "infoPlist": {
         "NSCameraUsageDescription": "Разрешите доступ к камере для сканирования еды",
         "NSPhotoLibraryUsageDescription": "Разрешите доступ к галерее для выбора фото еды",
@@ -48,11 +48,6 @@
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.VIBRATE"
       ],
-      "navigationBar": {
-        "backgroundColor": "transparent",
-        "barStyle": "dark-content",
-        "visible": "visible"
-      },
       "googleServicesFile": "./google-services.json"
     },
     "web": {
@@ -60,7 +55,6 @@
     },
     "plugins": [
       "expo-dev-client",
-      "expo-web-browser",
       "react-native-iap",
       [
         "expo-build-properties",
@@ -84,7 +78,8 @@
           "sounds": [],
           "mode": "production"
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "notification": {
       "icon": "./assets/logo.png",
