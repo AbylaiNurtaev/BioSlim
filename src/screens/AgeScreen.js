@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Dimensions, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -28,23 +28,63 @@ const AgeScreen = ({ navigation }) => {
     return arr;
   }, []);
 
+  const ageOptions = useMemo(() => {
+    return ageValues.map(v => String(v));
+  }, [ageValues]);
+
   const initialAge = useMemo(() => {
-    if (userData.age && userData.age >= 13 && userData.age <= 100) {
-      return userData.age;
-    }
-    return 25;
+    const n = Number(userData.age);
+    return Number.isFinite(n) && n >= 4 && n <= 100 ? n : 25;
   }, [userData.age]);
 
   const [selectedAge, setSelectedAge] = useState(initialAge);
+  const [pickerKey, setPickerKey] = useState(0);
+  const [isPickerReady, setIsPickerReady] = useState(false);
+
+  const getSafeWheelIndex = (value, values) => {
+    if (!values.length) return 0;
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue)) return 0;
+    const exactIndex = values.indexOf(numericValue);
+    if (exactIndex !== -1) return exactIndex;
+    return values.reduce((closestIndex, currentValue, currentIndex) => {
+      const closestValue = values[closestIndex];
+      return Math.abs(currentValue - numericValue) < Math.abs(closestValue - numericValue)
+        ? currentIndex
+        : closestIndex;
+    }, 0);
+  };
+
+  // Force re-render of WheelPicker on Android when component mounts
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      // Small delay to ensure component is fully mounted, then force re-render
+      const timer = setTimeout(() => {
+        setIsPickerReady(true);
+        setPickerKey(prev => prev + 1);
+      }, 150);
+      return () => clearTimeout(timer);
+    } else {
+      setIsPickerReady(true);
+    }
+  }, []);
 
   const handleNext = () => {
     updateUserData('age', selectedAge);
-    setTimeout(() => {
-      navigation.navigate('Gender');
-    }, 300);
+    navigation.navigate('Gender');
   };
 
-  const isValid = selectedAge >= 13 && selectedAge <= 100;
+  const handleAgeChange = useCallback((index) => {
+    if (index >= 0 && index < ageValues.length) {
+      setSelectedAge(ageValues[index]);
+    }
+  }, [ageValues]);
+
+  const selectedIndex = useMemo(() => {
+    return getSafeWheelIndex(selectedAge, ageValues);
+  }, [selectedAge, ageValues]);
+
+  const hasInput = selectedAge >= 4 && selectedAge <= 100;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -58,7 +98,8 @@ const AgeScreen = ({ navigation }) => {
 
         <View style={styles.pickerContainer}>
           <View style={styles.pickerBox}>
-            {Platform.OS === 'ios' ? (
+            {/* 🍏 iOS — ОСТАЁТСЯ КАК ЕСТЬ */}
+            {Platform.OS === 'ios' && (
               <Picker
                 selectedValue={selectedAge}
                 onValueChange={(v) => setSelectedAge(Number(v))}
@@ -69,11 +110,14 @@ const AgeScreen = ({ navigation }) => {
                   <Picker.Item key={`age-${v}`} label={`${v}`} value={v} />
                 ))}
               </Picker>
-            ) : (
+            )}
+
+            {/* 🤖 ANDROID — СТАБИЛЬНЫЙ WHEEL */}
+            {Platform.OS === 'android' && ageOptions.length > 0 && isPickerReady && (
               <WheelPicker
-                selectedIndex={ageValues.indexOf(selectedAge)}
-                options={ageValues.map(v => String(v))}
-                onChange={(index) => setSelectedAge(ageValues[index])}
+                selectedIndex={selectedIndex}
+                options={ageOptions}
+                onChange={handleAgeChange}
                 containerStyle={styles.wheelPickerContainer}
                 itemTextStyle={styles.wheelPickerText}
                 selectedIndicatorStyle={styles.wheelPickerIndicator}
@@ -88,13 +132,13 @@ const AgeScreen = ({ navigation }) => {
 
         <View style={styles.buttonWrapper}>
           <TouchableOpacity
-            style={[styles.button, !isValid && styles.buttonDisabled]}
+            style={[styles.button, !hasInput && styles.buttonDisabled]}
             onPress={handleNext}
-            disabled={!isValid}
+            disabled={!hasInput}
             activeOpacity={0.9}
           >
             <LinearGradient
-              colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+              colors={hasInput ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.buttonGradient}
@@ -131,13 +175,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: COLORS.textLight,
   },
-
   pickerContainer: {
     flex: 1,
-    
     alignItems: 'center',
   },
-
   pickerBox: {
     width: '100%',
     height: 300,
@@ -147,65 +188,52 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(17, 24, 39, 0.08)',
     overflow: 'hidden',
   },
-
   picker: {
     width: '100%',
     height: 300,
-    // transform: [{ scaleY: Platform.OS === 'ios' ? 1.35 : 1 }],
   },
-
   pickerItem: {
     fontSize: 40,
     fontWeight: '800',
-    height: 300,          // 🔥 КЛЮЧЕВО
+    height: 300,
     textAlign: 'center',
     color: '#111827',
   },
-
   wheelPickerContainer: {
     width: '100%',
     height: 300,
   },
-
   wheelPickerText: {
     fontSize: 32,
     fontWeight: '700',
     color: '#111827',
+    textAlign: 'center',
   },
-
   wheelPickerIndicator: {
-    backgroundColor: 'rgba(249, 115, 22, 0.05)',
-    borderTopWidth: 2,
-    borderBottomWidth: 2,
-    borderColor: 'rgba(17, 24, 39, 0.1)',
+    backgroundColor: 'rgba(17, 24, 39, 0.1)',
+    borderRadius: 10,
   },
-
   pickerUnit: {
     marginTop: 20,
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.textLight,
   },
-
   buttonWrapper: {
     paddingBottom: 20,
   },
-
   button: {
     borderRadius: 30,
     overflow: 'hidden',
   },
-
   buttonDisabled: {
     opacity: 0.8,
   },
-
   buttonGradient: {
     height: 60,
     justifyContent: 'center',
     alignItems: 'center',
   },
-
   buttonText: {
     fontSize: 18,
     fontWeight: '700',

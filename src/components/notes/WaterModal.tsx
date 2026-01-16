@@ -64,7 +64,7 @@ const WaterModal: React.FC<WaterModalProps> = ({
     return () => sub?.remove();
   }, []);
 
-  const TANK_HEIGHT = screen.height * 0.5;
+  const TANK_HEIGHT = Math.min(screen.height * 0.4, 400);
   const TANK_WIDTH = Math.min(screen.width * 0.86, 520);
 
   // --- REANIMATED VALUES ---
@@ -85,10 +85,12 @@ const WaterModal: React.FC<WaterModalProps> = ({
   }, [waterIntake, waterGoal]);
 
   // Запуск бесконечной анимации волны
+  // ОПТИМИЗАЦИЯ: На Android используем более медленную анимацию для экономии ресурсов
   useEffect(() => {
     if (visible) {
+      const duration = Platform.OS === 'android' ? 3000 : 2000; // Android: 3 сек, iOS: 2 сек
       time.value = withRepeat(
-        withTiming(1, { duration: 2000, easing: Easing.linear }), // 2 секунды на цикл
+        withTiming(1, { duration, easing: Easing.linear }),
         -1, 
         false
       );
@@ -99,6 +101,7 @@ const WaterModal: React.FC<WaterModalProps> = ({
   }, [visible]);
 
   // --- WORKLET: Расчет SVG пути в UI потоке ---
+  // Оптимизировано для Android: меньше точек, упрощенный расчет
   const animatedProps = useAnimatedProps(() => {
     const currentHeight = animatedLevel.value * TANK_HEIGHT;
     const baseY = TANK_HEIGHT - currentHeight;
@@ -107,59 +110,25 @@ const WaterModal: React.FC<WaterModalProps> = ({
     if (currentHeight <= 0) return { d: `M0,${TANK_HEIGHT} L${TANK_WIDTH},${TANK_HEIGHT} Z` };
 
     // Параметры волны
-    const amplitude = 10; // Высота волны
+    const amplitude = 8; // Уменьшена высота волны для производительности
     const phase = time.value * Math.PI * 2; 
     
-    // Используем Кривые Безье (Q) вместо кучи линий. Это супер быстро.
-    // Мы рисуем две "горба" волны.
+    // ОПТИМИЗАЦИЯ ДЛЯ ANDROID: меньше точек = быстрее рендеринг
+    // Используем всего 8 точек вместо 15 для Android, 10 для iOS
+    const points = Platform.OS === 'android' ? 8 : 10;
     
-    // Точки для кривой
-    // Начало
-    const startY = baseY + Math.sin(phase) * amplitude;
-    
-    // Середина и контрольные точки (упрощенная синусоида через Безье)
-    // Это создает "бегущую" волну, смещая фазу
-    
-    // Простая аппроксимация синусоиды для скорости:
-    // Рисуем линию сверху с искажением
-    
-    // Генерируем путь:
-    // M 0, startY 
-    // Q cpX, cpY, endX, endY ...
-    
-    // Чтобы волна двигалась, мы смещаем phase. 
-    // Для идеальной производительности сделаем простой sin в цикле с малым шагом? 
-    // Нет, loop в worklet тоже ок, но лучше Q.
-    
-    // Самый быстрый способ: "замороженная" волна, которая сдвигается по X?
-    // Нет, сделаем честный расчет, но оптимизированный.
-    
-    let d = `M 0 ${baseY + Math.sin(phase) * amplitude}`;
-    const steps = 4; // Всего 4 сегмента кривой на всю ширину - очень быстро
-    const stepWidth = TANK_WIDTH / steps;
-
-    for (let i = 1; i <= steps; i++) {
-        const x = i * stepWidth;
-        // Смещаем фазу в зависимости от X
-        const waveX = (i / steps) * Math.PI * 4; // 2 полных волны на ширину
-        const y = baseY + Math.sin(waveX + phase) * amplitude;
-        
-        // Просто линии (L) здесь будут работать быстрее чем Q и выглядеть ок при steps=20
-        // Но для steps=4 нужны Q. Давайте используем steps=20 и L (как в оригинале, но в worklet)
-    }
-
-    // ВАРИАНТ МАКСИМАЛЬНОЙ ПРОИЗВОДИТЕЛЬНОСТИ:
-    // Цикл внутри worklet работает очень быстро.
+    // Начинаем путь
     let path = `M 0 ${baseY + Math.sin(phase) * amplitude}`;
-    // 15 точек достаточно для плавности
-    const points = 15; 
+    
+    // Генерируем путь с минимальным количеством точек
     for(let i = 1; i <= points; i++) {
         const x = (i / points) * TANK_WIDTH;
-        // 3 волны на ширину бака
-        const y = baseY + Math.sin((i/points) * Math.PI * 3 + phase) * amplitude;
+        // 2 волны на ширину бака (уменьшено с 3 для производительности)
+        const y = baseY + Math.sin((i/points) * Math.PI * 2 + phase) * amplitude;
         path += ` L ${x} ${y}`;
     }
 
+    // Замыкаем путь
     path += ` L ${TANK_WIDTH} ${TANK_HEIGHT} L 0 ${TANK_HEIGHT} Z`;
     
     return { d: path };
@@ -246,6 +215,7 @@ const WaterModal: React.FC<WaterModalProps> = ({
             {
               width: Math.min(screen.width * 0.94, 680),
               maxWidth: 680,
+              maxHeight: Math.min(screen.height * 0.85, 700),
             },
           ]}
         >
@@ -340,6 +310,11 @@ const WaterModal: React.FC<WaterModalProps> = ({
                >
                  <View style={styles.waterAddContent}>
                    <Text style={styles.waterAddText}>+250</Text>
+                   <Image 
+                     source={require('../../../assets/icons/coup_of_water.png')} 
+                     style={styles.waterIcon}
+                     resizeMode="contain"
+                   />
                  </View>
                </TouchableOpacity>
                
@@ -409,8 +384,9 @@ const styles = StyleSheet.create({
   goalValue: { fontSize: 16, fontWeight: '900', color: COLORS.text },
   buttonsRow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 4 },
   waterAddButton: { width: '25%', borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB', marginRight: 12 },
-  waterAddContent: { paddingVertical: 14, alignItems: 'center', justifyContent: 'center', minHeight: 50 },
+  waterAddContent: { paddingVertical: 14, alignItems: 'center', justifyContent: 'center', minHeight: 50, flexDirection: 'row', gap: 6 },
   waterAddText: { fontSize: 18, fontWeight: '800', color: '#111214' },
+  waterIcon: { width: 20, height: 20 },
   buttonSpacer: { width: 0 },
   saveButton: { flex: 1, borderRadius: 16, overflow: 'hidden' },
   saveGradient: { paddingVertical: 14, alignItems: 'center', minHeight: 50 },

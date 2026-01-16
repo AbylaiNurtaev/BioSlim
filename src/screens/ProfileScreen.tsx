@@ -12,6 +12,10 @@ import {
   TextInput,
   Animated,
   Image,
+  Switch,
+  Linking,
+  Platform,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -22,6 +26,12 @@ import { useOnboarding } from '../context/OnboardingContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '@clerk/clerk-expo';
 import { SkeletonLoader } from '../components/SkeletonLoader';
+import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
+import { areNotificationsSupported } from '../utils/notifications';
+import { apiService, FriendData, ReferralLinkResponse } from '../services/api';
+import { useHints } from '../hooks/useHints';
+import HintOverlay, { HintConfig } from '../components/HintOverlay';
 
 const ProfileScreen = ({ navigation }: any) => {
   const {
@@ -33,6 +43,7 @@ const ProfileScreen = ({ navigation }: any) => {
     updateProfileField,
     updateUserProfile,
     deleteAccount,
+    registerDeviceNotifications,
   } = useOnboarding();
   const { t, language, setLanguage } = useLanguage();
   const { signOut } = useAuth();
@@ -40,7 +51,46 @@ const ProfileScreen = ({ navigation }: any) => {
   const [showWeightModal, setShowWeightModal] = useState(false);
   const [newWeight, setNewWeight] = useState('');
   const [isUpdatingWeight, setIsUpdatingWeight] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [isCheckingNotifications, setIsCheckingNotifications] = useState(true);
+  const [activeTab, setActiveTab] = useState<'profile' | 'friends'>('profile');
   const fadeAnims = useMemo(() => Array.from({ length: 10 }, () => new Animated.Value(0)), []);
+  
+  // State для друзей
+  const [friends, setFriends] = useState<FriendData[]>([]);
+  const [isLoadingFriends, setIsLoadingFriends] = useState(false);
+  const [friendsError, setFriendsError] = useState<string | null>(null);
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  
+  // State для реферальной программы
+  const [referralInfo, setReferralInfo] = useState<ReferralLinkResponse | null>(null);
+  const [isLoadingReferral, setIsLoadingReferral] = useState(false);
+  const [referralLoaded, setReferralLoaded] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [isAcceptingInvite, setIsAcceptingInvite] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+  const [showCopyNotification, setShowCopyNotification] = useState(false);
+  const copyNotificationAnim = useRef(new Animated.Value(0)).current;
+
+  // Refs для подсказок
+  const settingsRef = useRef<View>(null);
+  const friendsRef = useRef<View>(null);
+  const progressCardRef = useRef<View>(null);
+
+  // Хук для управления подсказками
+  const {
+    hintsEnabled,
+    currentHint,
+    currentHintIndex,
+    totalHints,
+    showHint,
+    startHints,
+    nextHint,
+    skipHints,
+    closeHint,
+    isHintCompleted,
+  } = useHints();
 
   // Хелпер для безопасного получения строки из перевода
   const getTranslationString = useCallback((key: string, fallback: string = ''): string => {
@@ -69,17 +119,34 @@ const ProfileScreen = ({ navigation }: any) => {
     return language === 'en' ? 'lbs' : String(getTranslationString('profile.weightUnit', 'кг'));
   }, [language, getTranslationString]);
 
-  // Форматирование веса с учетом языка
+  // Форматирование веса с учетом языка (без единиц измерения, единицы добавляются отдельно)
   const formatWeight = useCallback((weightKg: number | string | undefined): string => {
     if (!weightKg) return '—';
     const weight = typeof weightKg === 'string' ? parseFloat(weightKg) : weightKg;
     if (isNaN(weight)) return '—';
     
     if (language === 'en') {
-      return `${convertKgToLbs(weight)} ${getWeightUnit()}`;
+      return `${convertKgToLbs(weight)}`;
     }
-    return `${weight} ${getWeightUnit()}`;
-  }, [language, convertKgToLbs, getWeightUnit]);
+    return `${weight.toFixed(1)}`;
+  }, [language, convertKgToLbs]);
+
+  // Функция для перевода значений параметров (goal)
+  const translateGoal = useCallback((value: string | undefined): string => {
+    if (!value) return '—';
+    const valueLower = String(value).toLowerCase();
+    
+    if (valueLower === 'lose' || valueLower === 'похудение' || valueLower.includes('похуд')) {
+      return language === 'ru' ? 'похудение' : language === 'kz' ? 'салмақ азайту' : 'weight loss';
+    }
+    if (valueLower === 'gain' || valueLower === 'набор массы' || valueLower.includes('набор')) {
+      return language === 'ru' ? 'набор массы' : language === 'kz' ? 'салмақ арттыру' : 'mass gain';
+    }
+    if (valueLower === 'maintain' || valueLower === 'поддержание веса' || valueLower.includes('поддерж')) {
+      return language === 'ru' ? 'поддержание веса' : language === 'kz' ? 'салмақты сақтау' : 'weight maintenance';
+    }
+    return value;
+  }, [language]);
 
   // Форматирование роста с учетом языка
   const formatHeight = useCallback((heightCm: number | string | undefined): string => {
@@ -219,6 +286,149 @@ const ProfileScreen = ({ navigation }: any) => {
       loadUserProfile();
     }
   }, [userProfile, authToken, loadUserProfile]);
+
+  // Проверка статуса уведомлений
+  // Простая проверка: получаем токен устройства и проверяем, зарегистрирован ли он в БД
+  useEffect(() => {
+    const checkNotificationStatus = async () => {
+      if (!areNotificationsSupported() || !authToken) {
+        setNotificationsEnabled(false);
+        setIsCheckingNotifications(false);
+        return;
+      }
+
+      try {
+        // Получаем токен устройства
+        const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+        const tokenOptions = projectId ? { projectId } : {};
+        const expoToken = (await Notifications.getExpoPushTokenAsync(tokenOptions)).data;
+        console.log('🔍 Checking notification status for token:', expoToken.substring(0, 20) + '...');
+
+        // Проверяем, зарегистрировано ли устройство
+        const response = await apiService.checkDeviceByToken(authToken, expoToken);
+        // API возвращает вложенную структуру: response.data.data.registered
+        const responseData = response.data as any;
+        const registered = responseData?.data?.registered ?? responseData?.registered ?? false;
+        const isRegistered = response.success && registered === true;
+        console.log('📊 Notification status check result:', isRegistered ? 'registered' : 'not registered', response);
+        setNotificationsEnabled(isRegistered);
+      } catch (error) {
+        console.warn('❌ Failed to check notification status:', error);
+        setNotificationsEnabled(false);
+      } finally {
+        setIsCheckingNotifications(false);
+      }
+    };
+
+    checkNotificationStatus();
+  }, [authToken]);
+
+  // Обработчик переключения уведомлений
+  const handleToggleNotifications = async (value: boolean) => {
+    if (!areNotificationsSupported()) {
+      Alert.alert(
+        getTranslationString('profile.notifications', 'Уведомления'),
+        'Уведомления не поддерживаются на этой платформе'
+      );
+      return;
+    }
+
+    if (value) {
+      // Оптимистичное обновление UI - сразу показываем включенный переключатель
+      setNotificationsEnabled(true);
+      
+      // В фоне запрашиваем разрешения и регистрируем устройство
+      (async () => {
+        try {
+          const { status } = await Notifications.requestPermissionsAsync();
+          if (status === 'granted') {
+            // Регистрируем устройство в фоне
+            if (registerDeviceNotifications && authToken) {
+              console.log('📱 Registering device for notifications...');
+              try {
+                await registerDeviceNotifications();
+                console.log('✅ Device registration completed');
+                
+                // Небольшая задержка перед проверкой (бэкенд может обрабатывать регистрацию)
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                
+                // Проверяем статус после регистрации для подтверждения (в фоне)
+                try {
+                  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+                  const tokenOptions = projectId ? { projectId } : {};
+                  const expoToken = (await Notifications.getExpoPushTokenAsync(tokenOptions)).data;
+                  console.log('🔍 Verifying device registration status...');
+                  const response = await apiService.checkDeviceByToken(authToken, expoToken);
+                  // API возвращает вложенную структуру: response.data.data.registered
+                  const responseData = response.data as any;
+                  const registered = responseData?.data?.registered ?? responseData?.registered ?? false;
+                  const isRegistered = response.success && registered === true;
+                  console.log('📊 Device registration verification:', isRegistered ? 'confirmed' : 'not confirmed', response);
+                  
+                  // Обновляем состояние на основе реального статуса (если регистрация не прошла)
+                  if (!isRegistered) {
+                    console.warn('⚠️ Device registration verification failed, but keeping switch enabled');
+                  }
+                } catch (checkError) {
+                  console.error('❌ Failed to verify device registration:', checkError);
+                  // Оставляем включенным, так как регистрация была вызвана
+                }
+              } catch (regError) {
+                console.error('❌ Device registration failed:', regError);
+                // Если регистрация упала - выключаем и показываем ошибку
+                setNotificationsEnabled(false);
+                Alert.alert('Ошибка', 'Не удалось зарегистрировать устройство для уведомлений');
+              }
+            }
+          } else {
+            // Разрешения не получены - выключаем и показываем предупреждение
+            setNotificationsEnabled(false);
+            Alert.alert(
+              getTranslationString('profile.notifications', 'Уведомления'),
+              getTranslationString('profile.notificationsPermissionDenied', 'Уведомления отключены. Включите их в настройках системы.'),
+              [
+                { text: getTranslationString('profile.cancel', 'Отмена'), style: 'cancel' },
+                {
+                  text: 'Открыть настройки',
+                  onPress: () => {
+                    if (Platform.OS === 'ios') {
+                      Linking.openURL('app-settings:');
+                    } else {
+                      Linking.openSettings();
+                    }
+                  },
+                },
+              ]
+            );
+          }
+        } catch (error) {
+          console.error('❌ Failed to enable notifications:', error);
+          setNotificationsEnabled(false);
+          Alert.alert('Ошибка', 'Не удалось включить уведомления');
+        }
+      })();
+    } else {
+      // Выключаем уведомления - просто обновляем состояние
+      setNotificationsEnabled(false);
+      Alert.alert(
+        getTranslationString('profile.notifications', 'Уведомления'),
+        'Для полного отключения уведомлений перейдите в настройки системы',
+        [
+          { text: getTranslationString('profile.cancel', 'Отмена'), style: 'cancel' },
+          {
+            text: 'Открыть настройки',
+            onPress: () => {
+              if (Platform.OS === 'ios') {
+                Linking.openURL('app-settings:');
+              } else {
+                Linking.openSettings();
+              }
+            },
+          },
+        ]
+      );
+    }
+  };
 
 
 
@@ -613,6 +823,116 @@ const ProfileScreen = ({ navigation }: any) => {
     );
   };
 
+  // Функции для работы с друзьями
+  const fetchFriends = useCallback(async (force = false) => {
+    if (!authToken) return;
+    if (friendsLoaded && !force) return;
+
+    setIsLoadingFriends(true);
+    setFriendsError(null);
+
+    try {
+      const response = await apiService.getFriends(authToken);
+      if (response.success) {
+        setFriends(response.data || []);
+        setFriendsLoaded(true);
+      } else {
+        setFriendsError(response.error || String(t('profile.loadingError')));
+      }
+    } catch (error: any) {
+      setFriendsError(error.message || String(t('profile.loadingError')));
+    } finally {
+      setIsLoadingFriends(false);
+    }
+  }, [authToken, friendsLoaded, t]);
+
+  const fetchReferralLink = useCallback(async (force = false) => {
+    if (!authToken) return;
+    if (referralLoaded && !force) return;
+
+    setIsLoadingReferral(true);
+    try {
+      const response = await apiService.getFriendsReferralLink(authToken);
+      if (response.success && response.data) {
+        const referralData = { ...response.data };
+        if (referralData.link) {
+          referralData.link = referralData.link.replace(/calify\.app/g, 'bioslim.app');
+        }
+        if (referralData.url) {
+          referralData.url = referralData.url.replace(/calify\.app/g, 'bioslim.app');
+        }
+        setReferralInfo(referralData);
+        setReferralLoaded(true);
+      }
+    } catch (error) {
+      console.error('Error loading referral link:', error);
+    } finally {
+      setIsLoadingReferral(false);
+    }
+  }, [authToken, referralLoaded]);
+
+  const onRefresh = useCallback(async () => {
+    if (!authToken) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([fetchFriends(true), fetchReferralLink(true)]);
+    } catch (error) {
+      console.error('Error refreshing friends:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [authToken, fetchFriends, fetchReferralLink]);
+
+  useEffect(() => {
+    if (authToken && activeTab === 'friends') {
+      if (!friendsLoaded) fetchFriends();
+      if (!referralLoaded) fetchReferralLink();
+    }
+  }, [authToken, activeTab, friendsLoaded, referralLoaded, fetchFriends, fetchReferralLink]);
+
+  // Запуск подсказок при первом входе
+  useEffect(() => {
+    if (!hintsEnabled || !userProfile || showHint) {
+      return;
+    }
+
+    // Небольшая задержка, чтобы элементы успели отрендериться
+    const timer = setTimeout(() => {
+      const hints: HintConfig[] = [
+        {
+          id: 'profile_settings',
+          targetRef: settingsRef,
+          title: String(t('hints.profileSettings.title')),
+          description: String(t('hints.profileSettings.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 50 },
+        },
+        {
+          id: 'profile_friends',
+          targetRef: friendsRef,
+          title: String(t('hints.profileFriends.title')),
+          description: String(t('hints.profileFriends.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+        },
+        {
+          id: 'profile_progress',
+          targetRef: progressCardRef,
+          title: String(t('hints.profileStats.title')),
+          description: String(t('hints.profileStats.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+        },
+      ].filter((hint) => !isHintCompleted(hint.id));
+
+      if (hints.length > 0) {
+        startHints(hints);
+      }
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [hintsEnabled, userProfile, showHint, startHints, isHintCompleted, t]);
+
   const renderProfileHeaderCard = () => (
     <Animated.View style={[styles.profileCard, getAnimatedStyle(0)]}>
       <View style={styles.profileCardMain}>
@@ -642,30 +962,50 @@ const ProfileScreen = ({ navigation }: any) => {
       </View>
 
       <View style={styles.progressStatsRow}>
-        <View style={styles.progressStatColumn}>
-          <Text style={styles.progressStatLabel}>
-            {String(getTranslationString('profile.previousWeight', 'Предыдущий вес'))}
-          </Text>
-          <Text style={styles.progressStatValue}>
-            {previousWeightDetails ? formatWeight(previousWeightDetails.weight) : '—'}
-          </Text>
-          {previousWeightDetails?.date && (
-            <Text style={styles.progressStatDate}>{formatHistoryDate(previousWeightDetails.date)}</Text>
-          )}
-        </View>
-        <View style={styles.progressStatColumnCenter}>
-          <Text style={styles.progressStatLabel}>{String(t('profile.currentWeight'))}</Text>
-          <Text style={styles.progressStatValue}>{formatWeight(userData.weight)}</Text>
-          <Text style={styles.progressStatDate}>
-            {remaining > 0
-              ? `${String(t('profile.remaining'))}: ${formatWeight(remaining)}`
-              : `${String(t('profile.remaining'))}: 0 ${getWeightUnit()}`}
-          </Text>
-        </View>
-        <View style={[styles.progressStatColumn, styles.progressStatColumnRight]}>
-          <Text style={styles.progressStatLabel}>{String(t('profile.target'))}</Text>
-          <Text style={styles.progressStatValue}>{formatWeight(userData.targetWeight)}</Text>
-        </View>
+        {previousWeightDetails ? (
+          <>
+            <View style={styles.progressStatColumn}>
+              <Text style={styles.progressStatLabel}>
+                {String(getTranslationString('profile.previousWeight', 'Предыдущий вес'))}
+              </Text>
+              <Text style={styles.progressStatValue}>
+                {formatWeight(previousWeightDetails.weight)} {getWeightUnit()}
+              </Text>
+              {previousWeightDetails?.date && (
+                <Text style={styles.progressStatDate}>{formatHistoryDate(previousWeightDetails.date)}</Text>
+              )}
+            </View>
+            <View style={styles.progressStatColumnCenter}>
+              <Text style={styles.progressStatLabel}>{String(t('profile.currentWeight'))}</Text>
+              <Text style={styles.progressStatValue}>{formatWeight(userData.weight)} {getWeightUnit()}</Text>
+              <Text style={styles.progressStatDate}>
+                {remaining > 0
+                  ? `${String(t('profile.remaining'))}: ${formatWeight(remaining)} ${getWeightUnit()}`
+                  : `${String(t('profile.remaining'))}: 0 ${getWeightUnit()}`}
+              </Text>
+            </View>
+            <View style={[styles.progressStatColumn, styles.progressStatColumnRight]}>
+              <Text style={styles.progressStatLabel}>{String(t('profile.target'))}</Text>
+              <Text style={styles.progressStatValue}>{formatWeight(userData.targetWeight)} {getWeightUnit()}</Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={[styles.progressStatColumn, { alignItems: 'flex-start' }]}>
+              <Text style={styles.progressStatLabel}>{String(t('profile.currentWeight'))}</Text>
+              <Text style={styles.progressStatValue}>{formatWeight(userData.weight)} {getWeightUnit()}</Text>
+              <Text style={styles.progressStatDate}>
+                {remaining > 0
+                  ? `${String(t('profile.remaining'))}: ${formatWeight(remaining)} ${getWeightUnit()}`
+                  : `${String(t('profile.remaining'))}: 0 ${getWeightUnit()}`}
+              </Text>
+            </View>
+            <View style={[styles.progressStatColumn, styles.progressStatColumnRight]}>
+              <Text style={styles.progressStatLabel}>{String(t('profile.target'))}</Text>
+              <Text style={styles.progressStatValue}>{formatWeight(userData.targetWeight)} {getWeightUnit()}</Text>
+            </View>
+          </>
+        )}
       </View>
 
       <View style={styles.progressTrack}>
@@ -762,8 +1102,49 @@ const ProfileScreen = ({ navigation }: any) => {
     navigation.navigate('Support');
   };
 
+  const renderNotificationsCard = () => {
+    // Определяем цвет переключателя в зависимости от пола
+    const gender = userProfile?.gender || 'мужской';
+    const isMale = gender === 'мужской' || gender === 'male';
+    const switchTrackColor = notificationsEnabled 
+      ? (isMale ? 'rgba(249, 115, 22, 0.3)' : 'rgba(236, 72, 153, 0.3)')
+      : 'rgba(65, 77, 84, 0.15)';
+    const switchThumbColor = notificationsEnabled
+      ? (isMale ? '#F97316' : '#EC4899')
+      : '#9CA3AF';
+
+    return (
+      <Animated.View style={[styles.notificationsCard, getAnimatedStyle(4)]}>
+        <View style={styles.notificationsHeader}>
+          <View style={styles.notificationsHeaderLeft}>
+            <View style={styles.notificationsHeaderText}>
+              <Text style={styles.notificationsTitle}>
+                {String(getTranslationString('profile.notifications', 'Уведомления'))}
+              </Text>
+              <Text style={styles.notificationsSubtitle}>
+                {String(getTranslationString('profile.notificationsSubtitle', 'Получайте напоминания о приемах пищи и тренировках'))}
+              </Text>
+            </View>
+          </View>
+          {isCheckingNotifications ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <Switch
+              value={notificationsEnabled}
+              onValueChange={handleToggleNotifications}
+              trackColor={{ false: switchTrackColor, true: switchTrackColor }}
+              thumbColor={switchThumbColor}
+              ios_backgroundColor={switchTrackColor}
+              style={styles.notificationsSwitch}
+            />
+          )}
+        </View>
+      </Animated.View>
+    );
+  };
+
   const renderSupportSection = () => (
-    <Animated.View style={[styles.supportPromoCard, getAnimatedStyle(4)]}>
+    <Animated.View style={[styles.supportPromoCard, getAnimatedStyle(5)]}>
       <View style={styles.supportPromoHeader}>
         <View style={styles.supportBadge}>
           <Text style={styles.supportBadgeText}>{String(getTranslationString('profile.supportBadge', 'Служба поддержки'))}</Text>
@@ -790,7 +1171,7 @@ const ProfileScreen = ({ navigation }: any) => {
   );
 
   const renderLogoutCard = () => (
-    <Animated.View style={[styles.logoutWrapper, getAnimatedStyle(5)]}>
+    <Animated.View style={[styles.logoutWrapper, getAnimatedStyle(6)]}>
       <View style={styles.authButtonsRow}>
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
           <Text style={styles.logoutButtonText}>{String(t('profile.logout'))}</Text>
@@ -802,15 +1183,315 @@ const ProfileScreen = ({ navigation }: any) => {
     </Animated.View>
   );
 
-  const renderProfileContent = () => (
+  // Референсы для реферальной ссылки
+  const referralLink = referralInfo?.link || referralInfo?.url || 'https://bioslim.app';
+  const referralCode = referralInfo?.code || (referralLink.includes('/invite/') 
+    ? referralLink.split('/invite/')[1]?.split('?')[0] || ''
+    : '');
+
+  const handleCopyReferral = async () => {
+    if (!referralCode) return;
+    try {
+      await Clipboard.setStringAsync(referralCode);
+      setShowCopyNotification(true);
+      copyNotificationAnim.setValue(0);
+      Animated.sequence([
+        Animated.spring(copyNotificationAnim, {
+          toValue: 1,
+          tension: 50,
+          friction: 7,
+          useNativeDriver: true,
+        }),
+        Animated.delay(2000),
+        Animated.timing(copyNotificationAnim, {
+          toValue: 0,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setShowCopyNotification(false);
+      });
+    } catch (error) {
+      console.error('Copy error:', error);
+    }
+  };
+
+  const handleAcceptInvite = async () => {
+    if (!inviteCode.trim()) {
+      Alert.alert(String(t('profile.enterCode')), String(t('profile.enterCodeText')));
+      return;
+    }
+    if (!authToken) return;
+
+    setIsAcceptingInvite(true);
+    setInviteStatus(null);
+
+    try {
+      const response = await apiService.acceptFriendInvite(authToken, inviteCode.trim());
+      if (response.success) {
+        setInviteStatus(String(t('profile.inviteSuccess')));
+        setInviteCode('');
+        setTimeout(() => {
+          fetchFriends(true);
+        }, 500);
+      } else {
+        setInviteStatus(response.error || String(t('profile.inviteFailed')));
+      }
+    } catch (error: any) {
+      setInviteStatus(error.message || String(t('profile.inviteFailed')));
+    } finally {
+      setIsAcceptingInvite(false);
+    }
+  };
+
+  const renderTabSwitcher = () => (
+    <View ref={settingsRef} style={styles.tabSwitcher}>
+      <TouchableOpacity
+        style={[styles.tabButton, activeTab === 'profile' && styles.tabButtonActive]}
+        onPress={() => setActiveTab('profile')}
+      >
+        <Text style={[styles.tabButtonText, activeTab === 'profile' && styles.tabButtonTextActive]}>
+          {t('profile.tabMe')}
+        </Text>
+      </TouchableOpacity>
+      <View ref={friendsRef}>
+        <TouchableOpacity
+          style={[styles.tabButton, activeTab === 'friends' && styles.tabButtonActive]}
+          onPress={() => setActiveTab('friends')}
+        >
+          <Text style={[styles.tabButtonText, activeTab === 'friends' && styles.tabButtonTextActive]}>
+            {t('profile.tabFriends')}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  const renderFriendsContent = () => (
     <>
+      <Animated.View style={[styles.friendsHeading, getAnimatedStyle(0)]}>
+        <View>
+          <Text style={styles.friendsHeadingTitle}>{t('profile.friendsProgress')}</Text>
+          <Text style={styles.friendsHeadingSubtitle}>{t('profile.friendsProgressSubtitle')}</Text>
+        </View>
+      </Animated.View>
+
+      {/* Реферальная карточка */}
+      <Animated.View style={[styles.inviteCard, getAnimatedStyle(1)]}>
+        <View style={styles.inviteHeader}>
+          <View>
+            <Text style={styles.inviteTitle}>{t('profile.inviteFriends')}</Text>
+            <Text style={styles.inviteSubtitle}>{t('profile.inviteFriendsSubtitle')}</Text>
+          </View>
+        </View>
+
+        <View style={styles.referralCodeRow}>
+          <View style={styles.referralCodeBox}>
+            <Text style={styles.referralCodeLabel}>{t('profile.myCode')}</Text>
+            <View style={styles.referralCodeValueRow}>
+              <Text style={styles.referralCodeValue}>
+                {isLoadingReferral ? '...' : referralCode || '—'}
+              </Text>
+              <TouchableOpacity
+                style={styles.copyIconButton}
+                onPress={handleCopyReferral}
+                disabled={!referralCode || isLoadingReferral}
+              >
+                <Copy size={18} color={COLORS.primary} />
+              </TouchableOpacity>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={styles.shareButton}
+            onPress={async () => {
+              if (referralCode) {
+                const shareText = `${String(t('profile.shareMessage'))}\n\n${String(t('profile.shareCodeLabel'))}: ${referralCode}`;
+                await Share.share({ message: shareText });
+              }
+            }}
+            disabled={isLoadingReferral}
+          >
+            <Share2 size={18} color={COLORS.primary} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.referralInputRow}>
+          <TextInput
+            style={styles.referralInput}
+            placeholder={String(t('profile.friendCode'))}
+            placeholderTextColor="rgba(65,77,84,0.5)"
+            value={inviteCode}
+            onChangeText={setInviteCode}
+          />
+          <TouchableOpacity
+            style={[styles.primaryButton, styles.acceptButton]}
+            onPress={handleAcceptInvite}
+            disabled={isAcceptingInvite}
+          >
+            <Text style={styles.primaryButtonText}>
+              {isAcceptingInvite ? t('profile.accepting') : t('profile.accept')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {inviteStatus ? <Text style={styles.inviteStatus}>{inviteStatus}</Text> : null}
+      </Animated.View>
+
+      {/* Список друзей */}
+      {isLoadingFriends ? (
+        <View style={styles.skeletonContainer}>
+          {[1, 2, 3].map((i) => (
+            <View key={i} style={styles.friendCardSkeleton}>
+              <View style={styles.skeletonHeader}>
+                <SkeletonLoader width={40} height={40} borderRadius={20} />
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <SkeletonLoader width="60%" height={16} borderRadius={8} style={{ marginBottom: 8 }} />
+                  <SkeletonLoader width="40%" height={12} borderRadius={6} />
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <SkeletonLoader width={50} height={14} borderRadius={6} style={{ marginBottom: 4 }} />
+                  <SkeletonLoader width={70} height={11} borderRadius={5} />
+                </View>
+              </View>
+              <View style={styles.skeletonStats}>
+                <SkeletonLoader width="50%" height={14} borderRadius={6} />
+                <SkeletonLoader width={40} height={14} borderRadius={6} />
+              </View>
+              <SkeletonLoader width="100%" height={8} borderRadius={4} style={{ marginTop: 12 }} />
+              <View style={styles.skeletonActivity}>
+                <SkeletonLoader width={120} height={24} borderRadius={12} />
+                <SkeletonLoader width={140} height={24} borderRadius={12} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : friendsError ? (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyTitle}>{t('profile.loadingError')}</Text>
+          <Text style={styles.emptySubtitle}>{friendsError}</Text>
+        </View>
+      ) : Array.isArray(friends) && friends.length > 0 ? (
+        friends.map((friend, index) => {
+          if (!friend || !friend.name) return null;
+          
+          const initials = friend.name?.trim()?.charAt(0)?.toUpperCase() || '•';
+          
+          // Вычисляем прогресс по весу в зависимости от цели
+          const calculateWeightProgress = () => {
+            const current = parseFloat(String(friend.currentWeight || '0'));
+            const target = parseFloat(String(friend.targetWeight || '0'));
+            const goal = String(friend.goal || '').toLowerCase();
+            
+            if (!current || !target || isNaN(current) || isNaN(target)) return null;
+            
+            const weightUnit = getWeightUnit();
+            
+            // Для набора массы: показываем сколько осталось набрать (целевой - текущий)
+            if (goal.includes('gain') || goal.includes('набор') || goal.includes('масс')) {
+              const remaining = target - current;
+              const displayRemaining = language === 'en' ? convertKgToLbs(Math.abs(remaining)) : Math.abs(remaining).toFixed(1);
+              if (remaining > 0) return `+${displayRemaining}${weightUnit}`;
+              if (remaining < 0) return `-${displayRemaining}${weightUnit}`;
+              return `0${weightUnit}`;
+            }
+            
+            // Для похудения: показываем сколько осталось сбросить (текущий - целевой)
+            if (goal.includes('lose') || goal.includes('похуд') || goal.includes('сниж')) {
+              const remaining = current - target;
+              const displayRemaining = language === 'en' ? convertKgToLbs(Math.abs(remaining)) : Math.abs(remaining).toFixed(1);
+              if (remaining > 0) return `-${displayRemaining}${weightUnit}`;
+              if (remaining < 0) return `+${displayRemaining}${weightUnit}`;
+              return `0${weightUnit}`;
+            }
+            
+            // Для поддержания веса: показываем разницу
+            const diff = target - current;
+            return diff !== 0 ? `${diff > 0 ? '+' : ''}${diff.toFixed(1)}${weightUnit}` : `0${weightUnit}`;
+          };
+          
+          const weightProgressText = calculateWeightProgress();
+          const planProgressText = weightProgressText || '—';
+          
+          // Прогресс калорий
+          const caloriesProgress = friend.caloriesProgress || 0;
+          const todayCalories = friend.todayCalories || 0;
+          const dailyCalories = friend.caloriesPerDay || 0;
+          const caloriesProgressPercent = Math.min(100, Math.max(0, caloriesProgress));
+
+          return (
+            <Animated.View key={friend.id || index} style={[styles.friendCard, getAnimatedStyle(index + 2)]}>
+              <View style={styles.friendHeader}>
+                <View style={styles.friendAvatar}>
+                  <Text style={styles.friendAvatarText}>{initials}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.friendName}>{friend.name}</Text>
+                  <Text style={styles.friendGoal}>{String(t('profile.goal'))}: {translateGoal(friend.goal)}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.friendTrend}>
+                    {planProgressText}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Прогресс калорий */}
+              <View style={styles.friendStatsRow}>
+                <Text style={styles.friendStatsText}>
+                  {todayCalories} / {dailyCalories} {t('profile.caloriesPerDay')}
+                </Text>
+                <Text style={styles.friendProgressPercent}>
+                  {Math.round(caloriesProgressPercent)}%
+                </Text>
+              </View>
+
+              {/* Прогресс бар калорий */}
+              <View style={styles.friendProgressTrack}>
+                <LinearGradient
+                  colors={['#EB6C3E', '#FF8C5A', '#EB6C3E']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={[
+                    styles.friendProgressIndicator, 
+                    { width: `${caloriesProgressPercent}%` }
+                  ]}
+                />
+              </View>
+
+              {/* Вес */}
+              <View style={styles.friendActivityRow}>
+                <View style={styles.friendActivityBubble}>
+                  <View style={styles.friendActivityDot} />
+                  <Text style={styles.friendActivityText}>
+                    {String(t('profile.currentWeightLabel'))}: {friend.currentWeight ? `${formatWeight(friend.currentWeight)} ${getWeightUnit()}` : '—'}
+                    {friend.targetWeight ? ` → ${formatWeight(friend.targetWeight)} ${getWeightUnit()}` : ''}
+                  </Text>
+                </View>
+              </View>
+            </Animated.View>
+          );
+        })
+      ) : (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyTitle}>{t('profile.noFriends')}</Text>
+          <Text style={styles.emptySubtitle}>{t('profile.noFriendsSubtitle')}</Text>
+        </View>
+      )}
+    </>
+  );
+
+  const renderProfileContent = () => (
+    <View>
       {renderProfileHeaderCard()}
-      {renderProgressCard()}
+      <View ref={progressCardRef} collapsable={false}>
+        {renderProgressCard()}
+      </View>
       {/* {renderBodyTransformCard()} Раскомментируйте для включения трансформации тела */}
       {renderParametersCard()}
+      {renderNotificationsCard()}
       {renderSupportSection()}
       {renderLogoutCard()}
-    </>
+    </View>
   );
 
   if (isLoadingProfile && !userProfile) {
@@ -832,11 +1513,22 @@ const ProfileScreen = ({ navigation }: any) => {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.shell}>
+        {renderTabSwitcher()}
         <ScrollView 
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.contentArea}
+          refreshControl={
+            activeTab === 'friends' ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={COLORS.primary}
+                colors={[COLORS.primary]}
+              />
+            ) : undefined
+          }
         >
-          {renderProfileContent()}
+          {activeTab === 'profile' ? renderProfileContent() : renderFriendsContent()}
         </ScrollView>
 
         <View style={styles.homeIndicatorArea}>
@@ -941,6 +1633,17 @@ const ProfileScreen = ({ navigation }: any) => {
           </View>
         </View>
       </Modal>
+
+      {/* Подсказки */}
+      <HintOverlay
+        visible={showHint}
+        hint={currentHint}
+        onClose={closeHint}
+        onNext={nextHint}
+        onSkip={skipHints}
+        totalHints={totalHints}
+        currentHintIndex={currentHintIndex}
+      />
     </SafeAreaView>
   );
 };
@@ -1416,16 +2119,16 @@ const styles = StyleSheet.create({
     color: '#EF4444',
   },
   friendsHeading: {
-    marginBottom: 8,
+    marginBottom: 16,
   },
   friendsHeadingTitle: {
-    fontSize: 16,
+    fontSize: 20,
     fontWeight: '700',
     color: '#414D54',
   },
   friendsHeadingSubtitle: {
-    marginTop: 2,
-    fontSize: 13,
+    marginTop: 4,
+    fontSize: 14,
     color: 'rgba(65,77,84,0.65)',
   },
   friendInviteLink: {
@@ -1960,6 +2663,124 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: 0.3,
+  },
+  notificationsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 18,
+    gap: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.08)',
+  },
+  notificationsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  notificationsHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 14,
+  },
+  notificationsIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: 'rgba(65,77,84,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.12)',
+  },
+  notificationsIconMale: {
+    backgroundColor: 'rgba(249, 115, 22, 0.12)',
+    borderColor: 'rgba(249, 115, 22, 0.2)',
+  },
+  notificationsIconFemale: {
+    backgroundColor: 'rgba(236, 72, 153, 0.12)',
+    borderColor: 'rgba(236, 72, 153, 0.2)',
+  },
+  notificationsIconText: {
+    fontSize: 24,
+  },
+  notificationsHeaderText: {
+    flex: 1,
+    gap: 4,
+  },
+  notificationsTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#414D54',
+  },
+  notificationsSubtitle: {
+    fontSize: 13,
+    color: 'rgba(65,77,84,0.65)',
+    lineHeight: 18,
+  },
+  notificationsSwitch: {
+    transform: [{ scaleX: 1.1 }, { scaleY: 1.1 }],
+  },
+  notificationsStatus: {
+    marginTop: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(65,77,84,0.08)',
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: 'rgba(65,77,84,0.12)',
+  },
+  notificationsStatusEnabled: {
+    backgroundColor: 'rgba(16,185,129,0.12)',
+    borderColor: 'rgba(16,185,129,0.2)',
+  },
+  notificationsStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(65,77,84,0.7)',
+  },
+  notificationsStatusTextEnabled: {
+    color: '#10B981',
+  },
+  tabSwitcher: {
+    flexDirection: 'row',
+    marginHorizontal: 20,
+    marginTop: 10,
+    marginBottom: 10,
+    backgroundColor: 'rgba(65,77,84,0.08)',
+    borderRadius: 16,
+    padding: 4,
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabButtonActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  tabButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: 'rgba(65,77,84,0.6)',
+  },
+  tabButtonTextActive: {
+    color: COLORS.primary,
+    fontWeight: '700',
   },
 });
 

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, CommonActions } from '@react-navigation/native';
 import LottieView from 'lottie-react-native';
+import Rate, { AndroidMarket } from 'react-native-rate';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useNutrition } from '../context/NutritionContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -19,6 +20,7 @@ const GoogleSignUpLoadingScreen = () => {
   const [hasNavigated, setHasNavigated] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [hasRequestedRate, setHasRequestedRate] = useState(false);
 
   // Функция для загрузки всех необходимых данных
   const loadAllData = async () => {
@@ -113,6 +115,30 @@ const GoogleSignUpLoadingScreen = () => {
     }
   };
 
+  // Функция для запроса оценки приложения
+  const handleRateApp = () => {
+    if (hasRequestedRate) return;
+    
+    setHasRequestedRate(true);
+    
+    const options = {
+      AppleAppID: "6756468547", // TODO: Замените на реальный Apple App ID из App Store Connect
+      GooglePackageName: "com.calify.app",
+      preferInApp: true, // Использовать системное окно, если доступно
+      openAppStoreIfInAppFails: true, // Если лимит исчерпан, открыть страницу в сторе
+    };
+    
+    Rate.rate(options, (success, error) => {
+      if (success) {
+        // Пользователь увидел окно (или хотя бы попытались показать)
+        console.log("✅ Окно оценки вызвано успешно");
+      }
+      if (error) {
+        console.log("⚠️ Ошибка при вызове окна оценки:", error);
+      }
+    });
+  };
+
   useEffect(() => {
     // Запускаем анимацию
     if (lottieRef.current) {
@@ -157,6 +183,15 @@ const GoogleSignUpLoadingScreen = () => {
 
         setHasNavigated(true);
         clearInterval(checkInterval);
+
+        // Если это новый пользователь, который только что завершил регистрацию,
+        // показываем окно оценки после небольшой задержки
+        if (registrationComplete && !hasRequestedRate) {
+          // Задержка 1.5 секунды, чтобы пользователь увидел завершение анимации
+          setTimeout(() => {
+            handleRateApp();
+          }, 1500);
+        }
 
         // Навигируем на Main
         setTimeout(() => {

@@ -137,14 +137,54 @@ const CaloriesModeScreen = () => {
                     waterMl: nutritionData.dailyWaterMl,
                     onNext: () => {
                       if (isMountedRef.current) {
-                        navigation.navigate('SaveData', {
-                          nutritionData,
-                          onNext: () => {
-                            if (isMountedRef.current) {
-                              handleRegister(nutritionData);
-                            }
-                          },
-                        });
+                        try {
+                          navigation.navigate('GoalTime', {
+                            onNext: () => {
+                              if (isMountedRef.current) {
+                                try {
+                                  navigation.navigate('Subscription', {
+                                    onNext: () => {
+                                      if (isMountedRef.current) {
+                                        navigation.navigate('SaveData', {
+                                          nutritionData,
+                                          onNext: () => {
+                                            if (isMountedRef.current) {
+                                              handleRegister(nutritionData);
+                                            }
+                                          },
+                                        });
+                                      }
+                                    },
+                                  });
+                                } catch (err) {
+                                  console.error('❌ Navigation error (Subscription):', err);
+                                  if (isMountedRef.current) {
+                                    navigation.navigate('SaveData', {
+                                      nutritionData,
+                                      onNext: () => {
+                                        if (isMountedRef.current) {
+                                          handleRegister(nutritionData);
+                                        }
+                                      },
+                                    });
+                                  }
+                                }
+                              }
+                            },
+                          });
+                        } catch (err) {
+                          console.error('❌ Navigation error (GoalTime):', err);
+                          if (isMountedRef.current) {
+                            navigation.navigate('SaveData', {
+                              nutritionData,
+                              onNext: () => {
+                                if (isMountedRef.current) {
+                                  handleRegister(nutritionData);
+                                }
+                              },
+                            });
+                          }
+                        }
                       }
                     },
                   });
@@ -201,6 +241,25 @@ const CaloriesModeScreen = () => {
           Alert.alert('Ошибка', result.error || 'Не удалось зарегистрироваться через Apple');
         }
       } else if (googleAuthData?.provider === 'phone') {
+        // Вычисляем goalStartDate и goalEndDate из goalDays, если goalDays есть
+        let goalStartDate = userData.goalStartDate;
+        let goalEndDate = userData.goalEndDate;
+        
+        if (!goalEndDate && userData.goalDays) {
+          const now = new Date();
+          // goalStartDate - текущее время
+          if (!goalStartDate) {
+            goalStartDate = now.toISOString();
+          }
+          // goalEndDate - текущее время + goalDays дней
+          const endDate = new Date(now);
+          endDate.setDate(endDate.getDate() + userData.goalDays);
+          goalEndDate = endDate.toISOString(); // ISO формат с временем
+        } else if (goalEndDate && !goalStartDate) {
+          // Если есть goalEndDate, но нет goalStartDate, устанавливаем текущее время
+          goalStartDate = new Date().toISOString();
+        }
+        
         const registrationData = {
           phone: googleAuthData.phone,
           name: userData.name,
@@ -213,6 +272,9 @@ const CaloriesModeScreen = () => {
           dietType: userData.dietType,
           age: userData.age,
           useManualCalories: false,
+          goalDays: userData.goalDays || undefined, // Для обратной совместимости
+          goalStartDate: goalStartDate || undefined,
+          goalEndDate: goalEndDate || undefined,
           ...(nutrition && {
             dailyCalories: nutrition.dailyCalories,
             dailyProteins: nutrition.dailyProteins,

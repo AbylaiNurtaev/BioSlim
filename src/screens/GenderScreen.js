@@ -21,33 +21,7 @@ const GenderScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [selectedGender, setSelectedGender] = useState(userData.gender);
-  const [imagesPreloaded, setImagesPreloaded] = useState(false);
   const insets = useSafeAreaInsets();
-  
-  // Предзагрузка изображений в памяти при монтировании компонента
-  useEffect(() => {
-    // Предзагружаем изображения для более быстрого отображения
-    const preloadImages = async () => {
-      try {
-        await Promise.all([
-          Image.prefetch(manImage),
-          Image.prefetch(womanImage),
-        ]);
-        setImagesPreloaded(true);
-      } catch (error) {
-        console.log('Error preloading images:', error);
-        // Если предзагрузка не удалась, изображения всё равно загрузятся при рендере
-        setImagesPreloaded(true);
-      }
-    };
-
-    // На Android предзагрузка особенно важна
-    if (Platform.OS === 'android') {
-      preloadImages();
-    } else {
-      setImagesPreloaded(true);
-    }
-  }, []);
   
   // Вычисляем доступную высоту для контента
   const availableHeight = SCREEN_HEIGHT - insets.top - insets.bottom - 100; // 100 для NavBar и отступов

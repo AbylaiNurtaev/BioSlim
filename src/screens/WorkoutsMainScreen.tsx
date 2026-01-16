@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Alert, TextInput, Share } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Alert, TextInput, Share, Linking, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Copy, Share2 } from 'lucide-react-native';
@@ -58,6 +58,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
   const [isLoadingFriends, setIsLoadingFriends] = useState(false);
   const [friendsError, setFriendsError] = useState<string | null>(null);
   const [friendsLoaded, setFriendsLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   
   // State для реферальной программы
   const [referralInfo, setReferralInfo] = useState<ReferralLinkResponse | null>(null);
@@ -150,10 +151,10 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
         setFriends(friendsData);
         setFriendsLoaded(true);
       } else {
-        setFriendsError(response.error || t('profile.loadingError'));
+        setFriendsError(response.error || String(t('profile.loadingError')));
       }
     } catch (error: any) {
-      setFriendsError(error.message || t('profile.loadingError'));
+      setFriendsError(error.message || String(t('profile.loadingError')));
     } finally {
       setIsLoadingFriends(false);
     }
@@ -173,9 +174,18 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       console.log('📱 Referral API response:', response);
 
       if (response.success && response.data) {
-        setReferralInfo(response.data);
+        // Исправляем домен: заменяем calify.app на bioslim.app
+        const referralData = { ...response.data };
+        if (referralData.link) {
+          referralData.link = referralData.link.replace(/calify\.app/g, 'bioslim.app');
+        }
+        if (referralData.url) {
+          referralData.url = referralData.url.replace(/calify\.app/g, 'bioslim.app');
+        }
+        
+        setReferralInfo(referralData);
         setReferralLoaded(true);
-        console.log('✅ Referral info loaded:', response.data);
+        console.log('✅ Referral info loaded:', referralData);
       } else {
         console.error('❌ Failed to load referral link:', response.error);
       }
@@ -186,9 +196,27 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
     }
   }, [authToken, referralLoaded]);
 
+  // Функция для обновления списка друзей при pull-to-refresh
+  const onRefresh = useCallback(async () => {
+    if (!authToken) return;
+    
+    setRefreshing(true);
+    try {
+      // Обновляем список друзей и реферальную информацию
+      await Promise.all([
+        fetchFriends(true),
+        fetchReferralLink(true)
+      ]);
+    } catch (error) {
+      console.error('Error refreshing friends:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [authToken, fetchFriends, fetchReferralLink]);
+
   const handleAcceptInvite = async () => {
     if (!inviteCode.trim()) {
-      Alert.alert(t('profile.enterCode'), t('profile.enterCodeText'));
+      Alert.alert(String(t('profile.enterCode')), String(t('profile.enterCodeText')));
       return;
     }
     if (!authToken) return;
@@ -200,18 +228,18 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       const response = await apiService.acceptFriendInvite(authToken, inviteCode.trim());
 
       if (response.success) {
-        setInviteStatus(t('profile.inviteSuccess'));
+        setInviteStatus(String(t('profile.inviteSuccess')));
         setInviteCode('');
         
         setTimeout(() => {
           fetchFriends(true);
         }, 500);
       } else {
-        setInviteStatus(response.error || t('profile.inviteFailed'));
+        setInviteStatus(response.error || String(t('profile.inviteFailed')));
       }
     } catch (error: any) {
       console.error('Accept invite error:', error);
-      setInviteStatus(error.message || t('profile.inviteFailed'));
+      setInviteStatus(error.message || String(t('profile.inviteFailed')));
     } finally {
       setIsAcceptingInvite(false);
     }
@@ -244,13 +272,18 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       });
     } catch (error) {
       console.error('Copy error:', error);
-      Alert.alert(t('profile.copyError'), t('profile.copyErrorText'));
+      Alert.alert(String(t('profile.copyError')), String(t('profile.copyErrorText')));
     }
   };
 
   const handleShareLink = async () => {
+    if (!referralCode) {
+      Alert.alert(String(t('profile.enterCode')), String(t('profile.enterCodeText')));
+      return;
+    }
+    
     try {
-      const shareText = `${t('profile.shareMessage')}\n\n${referralLink}`;
+      const shareText = `${String(t('profile.shareMessage'))}\n\n${String(t('profile.shareCodeLabel'))}: ${referralCode}`;
       await Share.share({
         message: shareText,
       });
@@ -258,6 +291,114 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       console.log(error);
     }
   };
+
+  // Функция для извлечения кода из URL
+  const extractReferralCodeFromUrl = useCallback((url: string): string | null => {
+    if (!url) return null;
+    
+    try {
+      // Обработка различных форматов ссылок:
+      // 1. https://bioslim.app/invite/CODE
+      // 2. https://bioslim.app/invite/CODE?param=value
+      // 3. calify://invite/CODE
+      // 4. https://bioslim.app?code=CODE
+      // 5. calify://?code=CODE
+      
+      const urlObj = new URL(url);
+      
+      // Проверяем query параметр code
+      if (urlObj.searchParams.has('code')) {
+        return urlObj.searchParams.get('code');
+      }
+      
+      // Проверяем путь /invite/CODE
+      const pathMatch = url.match(/\/invite\/([^/?]+)/i);
+      if (pathMatch && pathMatch[1]) {
+        return pathMatch[1];
+      }
+      
+      // Проверяем путь invite/CODE (без слеша в начале)
+      const pathMatch2 = url.match(/invite\/([^/?]+)/i);
+      if (pathMatch2 && pathMatch2[1]) {
+        return pathMatch2[1];
+      }
+      
+      return null;
+    } catch (error) {
+      // Если URL невалидный, пробуем простой regex
+      const simpleMatch = url.match(/(?:invite\/|code=)([^/?&]+)/i);
+      if (simpleMatch && simpleMatch[1]) {
+        return simpleMatch[1];
+      }
+      return null;
+    }
+  }, []);
+
+  // Обработка входящих ссылок (deep linking)
+  const handleIncomingUrl = useCallback(async (url: string) => {
+    console.log('🔗 Получена ссылка:', url);
+    
+    const code = extractReferralCodeFromUrl(url);
+    if (code) {
+      console.log('✅ Извлечен код из ссылки:', code);
+      
+      // Если пользователь авторизован, автоматически заполняем поле и принимаем приглашение
+      if (authToken) {
+        setInviteCode(code);
+        setInviteStatus(null);
+        
+        // Небольшая задержка перед автоматическим принятием, чтобы пользователь видел код
+        setTimeout(async () => {
+          setIsAcceptingInvite(true);
+          
+          try {
+            const response = await apiService.acceptFriendInvite(authToken, code.trim());
+            
+            if (response.success) {
+              setInviteStatus(String(t('profile.inviteSuccess')));
+              setInviteCode('');
+              
+              setTimeout(() => {
+                fetchFriends(true);
+              }, 500);
+            } else {
+              setInviteStatus(response.error || String(t('profile.inviteError')));
+            }
+          } catch (error: any) {
+            console.error('Accept invite error:', error);
+            setInviteStatus(error.message || String(t('profile.inviteError')));
+          } finally {
+            setIsAcceptingInvite(false);
+          }
+        }, 500);
+      } else {
+        // Если не авторизован, сохраняем код для использования после авторизации
+        setInviteCode(code);
+        Alert.alert(
+          String(t('profile.enterCode')),
+          String(t('profile.enterCodeText')) + '\n\n' + String(t('profile.codeFromLink')) + ': ' + code
+        );
+      }
+    }
+  }, [authToken, extractReferralCodeFromUrl, t, fetchFriends]);
+
+  useEffect(() => {
+    // Проверяем, если приложение было запущено через ссылку
+    Linking.getInitialURL().then((url) => {
+      if (url) {
+        handleIncomingUrl(url);
+      }
+    });
+
+    // Подписываемся на входящие ссылки
+    const subscription = Linking.addEventListener('url', (event) => {
+      handleIncomingUrl(event.url);
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [handleIncomingUrl]);
 
   // Загружаем данные при монтировании
   useEffect(() => {
@@ -422,7 +563,7 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
       <View style={styles.referralInputRow}>
         <TextInput
           style={styles.referralInput}
-          placeholder={t('profile.friendCode')}
+          placeholder={String(t('profile.friendCode'))}
           placeholderTextColor="rgba(65,77,84,0.5)"
           value={inviteCode}
           onChangeText={setInviteCode}
@@ -446,6 +587,14 @@ const WorkoutsMainScreen = ({ navigation }: any) => {
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
       >
         <View style={styles.header}>
           <Text style={styles.pageTitle}>{t('tabs.friends')}</Text>

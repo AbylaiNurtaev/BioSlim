@@ -258,21 +258,21 @@ const RecipesListScreen: React.FC<RecipesListScreenProps> = ({ navigation, route
                         <Image source={require('../../assets/meat.png')} style={styles.nutritionIcon} />
                         <Text style={styles.nutritionValue}>{Math.round(nutrition.protein)}</Text>
                       </View>
-                      <Text style={styles.nutritionItemLabel}>{t('notes.proteins')}, г</Text>
+                      <Text style={styles.nutritionItemLabel}>{t('notes.proteins')} {t('notes.gramsUnit')}</Text>
                     </View>
                     <View style={styles.nutritionItem}>
                       <View style={styles.nutritionItemHeader}>
                         <Image source={require('../../assets/avocado.png')} style={styles.nutritionIcon} />
                         <Text style={styles.nutritionValue}>{Math.round(nutrition.fat)}</Text>
                       </View>
-                      <Text style={styles.nutritionItemLabel}>{t('notes.fats')}, г</Text>
+                      <Text style={styles.nutritionItemLabel}>{t('notes.fats')} {t('notes.gramsUnit')}</Text>
                     </View>
                     <View style={styles.nutritionItem}>
                       <View style={styles.nutritionItemHeader}>
                         <Image source={require('../../assets/bread.png')} style={styles.nutritionIcon} />
                         <Text style={styles.nutritionValue}>{Math.round(nutrition.carbs)}</Text>
                       </View>
-                      <Text style={styles.nutritionItemLabel}>{t('notes.carbs')}, г</Text>
+                      <Text style={styles.nutritionItemLabel}>{t('notes.carbs')} {t('notes.gramsUnit')}</Text>
                     </View>
                   </View>
                 </View>

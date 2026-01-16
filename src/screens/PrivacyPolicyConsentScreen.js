@@ -91,6 +91,7 @@ const styles = StyleSheet.create({
     width: 170,
     height: 170,
     marginBottom: 10,
+    borderRadius: 12,
   },
   heading: {
     fontSize: 28,

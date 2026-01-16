@@ -190,6 +190,42 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
                     // Данные опроса уже есть - сразу отправляем запрос на замену
                     console.log('✅ Onboarding data exists → sending replace request immediately (Apple)');
                     
+                    // Загружаем goalDays, goalStartDate, goalEndDate из AsyncStorage если их нет в userData
+                    const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+                    let goalDaysValue = userData.goalDays;
+                    let goalStartDate = userData.goalStartDate;
+                    let goalEndDate = userData.goalEndDate;
+                    
+                    if (!goalDaysValue) {
+                      try {
+                        const saved = await AsyncStorage.getItem('userData_goalDays');
+                        if (saved) goalDaysValue = JSON.parse(saved);
+                      } catch (e) {}
+                    }
+                    if (!goalStartDate) {
+                      try {
+                        const saved = await AsyncStorage.getItem('userData_goalStartDate');
+                        if (saved) goalStartDate = JSON.parse(saved);
+                      } catch (e) {}
+                    }
+                    if (!goalEndDate) {
+                      try {
+                        const saved = await AsyncStorage.getItem('userData_goalEndDate');
+                        if (saved) goalEndDate = JSON.parse(saved);
+                      } catch (e) {}
+                    }
+                    
+                    // Вычисляем даты если есть goalDays
+                    if (goalDaysValue && (!goalStartDate || !goalEndDate)) {
+                      const now = new Date();
+                      if (!goalStartDate) goalStartDate = now.toISOString();
+                      if (!goalEndDate) {
+                        const endDate = new Date(now);
+                        endDate.setDate(endDate.getDate() + goalDaysValue);
+                        goalEndDate = endDate.toISOString();
+                      }
+                    }
+                    
                     // Подготавливаем данные опроса
                     const onboardingData: any = {
                       name: userData.name,
@@ -206,12 +242,27 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
                       manualDailyCalories: userData.manualDailyCalories || undefined,
                     };
                     
-                    // Удаляем пустые поля
+                    // ПРИНУДИТЕЛЬНО добавляем goalDays, goalStartDate, goalEndDate
+                    if (goalDaysValue !== undefined && goalDaysValue !== null) {
+                      onboardingData.goalDays = goalDaysValue;
+                    }
+                    if (goalStartDate) {
+                      onboardingData.goalStartDate = goalStartDate;
+                    }
+                    if (goalEndDate) {
+                      onboardingData.goalEndDate = goalEndDate;
+                    }
+                    
+                    // Удаляем пустые поля (но НЕ удаляем goalDays, goalStartDate, goalEndDate)
                     Object.keys(onboardingData).forEach(key => {
                       if (key === 'useManualCalories') {
                         return;
                       }
                       if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
+                        return;
+                      }
+                      // НЕ удаляем goalDays, goalStartDate, goalEndDate
+                      if (key === 'goalDays' || key === 'goalStartDate' || key === 'goalEndDate') {
                         return;
                       }
                       if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
@@ -318,6 +369,42 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
           // Пользователь уже прошел опрос - сразу завершаем регистрацию с этими данными
           console.log('✅ Onboarding already completed → registering immediately without redirect (Apple)');
           
+          // Загружаем goalDays, goalStartDate, goalEndDate из AsyncStorage если их нет в userData
+          const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+          let goalDaysValue = userData.goalDays;
+          let goalStartDate = userData.goalStartDate;
+          let goalEndDate = userData.goalEndDate;
+          
+          if (!goalDaysValue) {
+            try {
+              const saved = await AsyncStorage.getItem('userData_goalDays');
+              if (saved) goalDaysValue = JSON.parse(saved);
+            } catch (e) {}
+          }
+          if (!goalStartDate) {
+            try {
+              const saved = await AsyncStorage.getItem('userData_goalStartDate');
+              if (saved) goalStartDate = JSON.parse(saved);
+            } catch (e) {}
+          }
+          if (!goalEndDate) {
+            try {
+              const saved = await AsyncStorage.getItem('userData_goalEndDate');
+              if (saved) goalEndDate = JSON.parse(saved);
+            } catch (e) {}
+          }
+          
+          // Вычисляем даты если есть goalDays
+          if (goalDaysValue && (!goalStartDate || !goalEndDate)) {
+            const now = new Date();
+            if (!goalStartDate) goalStartDate = now.toISOString();
+            if (!goalEndDate) {
+              const endDate = new Date(now);
+              endDate.setDate(endDate.getDate() + goalDaysValue);
+              goalEndDate = endDate.toISOString();
+            }
+          }
+          
           // Подготавливаем данные опроса
           const onboardingData: any = {
             name: userData.name,
@@ -334,12 +421,27 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
             manualDailyCalories: userData.manualDailyCalories || undefined,
           };
           
-          // Удаляем пустые поля
+          // ПРИНУДИТЕЛЬНО добавляем goalDays, goalStartDate, goalEndDate
+          if (goalDaysValue !== undefined && goalDaysValue !== null) {
+            onboardingData.goalDays = goalDaysValue;
+          }
+          if (goalStartDate) {
+            onboardingData.goalStartDate = goalStartDate;
+          }
+          if (goalEndDate) {
+            onboardingData.goalEndDate = goalEndDate;
+          }
+          
+          // Удаляем пустые поля (но НЕ удаляем goalDays, goalStartDate, goalEndDate)
           Object.keys(onboardingData).forEach(key => {
             if (key === 'useManualCalories') {
               return;
             }
             if (key === 'manualDailyCalories' && onboardingData.useManualCalories) {
+              return;
+            }
+            // НЕ удаляем goalDays, goalStartDate, goalEndDate
+            if (key === 'goalDays' || key === 'goalStartDate' || key === 'goalEndDate') {
               return;
             }
             if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
@@ -353,17 +455,27 @@ const AppleSignInButton: React.FC<AppleSignInButtonProps> = ({
           
           // Получаем токен из ответа
           const completeOnboardingToken = data.access_token || data.idToken || onboardingToken || clerkSessionToken;
+          const userId = data.userId || user?.id;
           
           if (!completeOnboardingToken) {
             throw new Error('Не получен токен для завершения регистрации');
           }
           
-          // Сразу вызываем completeOnboarding с токеном
+          console.log('🚨 AppleSignInButton - onboardingData:', JSON.stringify(onboardingData, null, 2));
+          console.log('🚨 AppleSignInButton - goalDays/goalStartDate/goalEndDate:', {
+            goalDays: onboardingData.goalDays,
+            goalStartDate: onboardingData.goalStartDate,
+            goalEndDate: onboardingData.goalEndDate
+          });
+          
+          // Сразу вызываем completeOnboarding с НОВЫМ форматом
           console.log('📝 Completing onboarding with existing data (Apple)...');
-          const completeResponse = await apiService.completeOnboarding(
-            completeOnboardingToken,
-            onboardingData
-          );
+          const completeResponse = await apiService.completeOnboarding({
+            idToken: completeOnboardingToken,
+            isClerkToken: true,
+            userId: userId,
+            onboardingData: onboardingData
+          });
           
           if (completeResponse.success && completeResponse.data) {
             // Сохраняем токен и данные пользователя

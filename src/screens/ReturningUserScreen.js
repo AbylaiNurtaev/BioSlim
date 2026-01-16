@@ -118,6 +118,7 @@ const styles = StyleSheet.create({
     width: 150,
     height: 150,
     marginBottom: 18,
+    borderRadius: 12,
   },
   title: {
     fontSize: 22,

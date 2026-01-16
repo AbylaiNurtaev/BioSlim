@@ -305,7 +305,7 @@ const styles = StyleSheet.create({
   card: {
     width: '92%',
     maxWidth: 480,
-    maxHeight: windowHeight * 0.8, // 80% высоты экрана
+    maxHeight: Math.min(windowHeight * 0.75, 600), // 75% высоты экрана, но не более 600px
     backgroundColor: '#FFF',
     borderRadius: 20,
     overflow: 'hidden',

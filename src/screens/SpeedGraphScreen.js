@@ -160,7 +160,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 0,
   },
-  logo: { width: 96, height: 96, marginBottom: 18 },
+  logo: { width: 96, height: 96, marginBottom: 18, borderRadius: 12 },
   graphWrap: {
     width: '95%',
     height: 140,

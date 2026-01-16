@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  logo: { width: 110, height: 110, marginBottom: 16 },
+  logo: { width: 110, height: 110, marginBottom: 16, borderRadius: 12 },
   title: {
     fontSize: 34,
     fontWeight: '900',

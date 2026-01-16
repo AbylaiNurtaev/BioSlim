@@ -13,16 +13,17 @@ const NameScreen = ({ navigation }) => {
   const { userData, updateUserData } = useOnboarding();
   const { t } = useLanguage();
   const [name, setName] = useState(userData.name);
-  const [isFocused, setIsFocused] = useState(false);
   const insets = useSafeAreaInsets();
   const isVerySmall = isVerySmallScreen();
 
   const handleNext = () => {
-    updateUserData('name', name);
-    navigation.navigate('NiceToMeetYou', { name });
+    if (name && name.trim()) {
+      updateUserData('name', name.trim());
+      navigation.navigate('NiceToMeetYou', { name: name.trim() });
+    }
   };
 
-  const showButton = isFocused || name;
+  const isValid = name && name.trim().length > 0;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -46,7 +47,7 @@ const NameScreen = ({ navigation }) => {
         <ScrollView 
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
         >
           <View style={[styles.headerContainer, isVerySmall && styles.headerContainerSmall]}>
             <Text style={styles.title}>{t('name.title')}</Text>
@@ -60,8 +61,6 @@ const NameScreen = ({ navigation }) => {
               placeholderTextColor={COLORS.textLight}
               value={name}
               onChangeText={setName}
-              onFocus={() => setIsFocused(true)}
-              onBlur={() => setIsFocused(false)}
             />
           </View>
 
@@ -69,11 +68,10 @@ const NameScreen = ({ navigation }) => {
             <TouchableOpacity
               style={[
                 styles.button, 
-                !name && !isFocused && styles.buttonDisabled,
-                isFocused && styles.buttonFocused
+                !isValid && styles.buttonDisabled
               ]}
               onPress={handleNext}
-              disabled={!name}
+              disabled={!isValid}
             >
               <Text style={styles.buttonText}>{t('name.nextButton')}</Text>
             </TouchableOpacity>
@@ -147,7 +145,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    opacity: 0.3,
+    opacity: 1,
   },
   buttonDisabled: {
     backgroundColor: COLORS.textLight,

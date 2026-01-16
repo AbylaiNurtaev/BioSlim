@@ -1,6 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, Dimensions, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, Dimensions, Platform, InteractionManager } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+
+// Попытка импортировать useCameraDevice, если доступен
+let useCameraDevice: ((position: 'back' | 'front') => any) | null = null;
+try {
+  const cameraModule = require('expo-camera');
+  if (cameraModule.useCameraDevice) {
+    useCameraDevice = cameraModule.useCameraDevice;
+  }
+} catch (e) {
+  // useCameraDevice недоступен в этой версии
+}
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { Image, Edit3 } from 'lucide-react-native';
@@ -11,6 +22,7 @@ import { useOnboarding } from '../context/OnboardingContext';
 import { BlurView } from 'expo-blur';
 import { getMealTypeByTime, isValidMealType } from '../utils/mealType';
 import { useLanguage } from '../context/LanguageContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SCAN_FRAME_WIDTH = SCREEN_WIDTH * 0.95;
@@ -158,7 +170,33 @@ const ScanningLine = () => {
 const FoodScannerScreen = ({ navigation, route }: any) => {
   const { authToken } = useOnboarding();
   const { t, language } = useLanguage();
+  const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
+  const device = useCameraDevice ? useCameraDevice('back') : null;
+  
+  // Исправление для Android: отслеживаем инициализацию insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  // ВАЖНО: проверяем, что insets были обновлены хотя бы один раз
+  // Используем состояние для условного рендеринга, чтобы не нарушать правила хуков
+  const [isInsetsReady, setIsInsetsReady] = useState(Platform.OS !== 'android');
+  const prevInsets = useRef({ top: 0, bottom: 0 });
+  
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      // Проверяем, что insets были обновлены (изменились с начальных значений)
+      // Это означает, что SafeAreaProvider инициализировал insets
+      const hasChanged = insets.top !== prevInsets.current.top || insets.bottom !== prevInsets.current.bottom;
+      
+      if (hasChanged) {
+        prevInsets.current = { top: insets.top, bottom: insets.bottom };
+        // Даем небольшую задержку, чтобы убедиться, что layout пересчитан
+        const timer = setTimeout(() => {
+          setIsInsetsReady(true);
+        }, 50);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [insets.top, insets.bottom]);
   const [isScanning, setIsScanning] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const cameraRef = useRef<any>(null);
@@ -198,11 +236,28 @@ const FoodScannerScreen = ({ navigation, route }: any) => {
     }
   }, [isScanning]);
 
+  // Запрашиваем разрешения при монтировании экрана
   useEffect(() => {
-    if (!permission?.granted) {
-      requestPermission();
-    }
-  }, [permission]);
+    const requestCameraPermission = async () => {
+      // На Android важно запрашивать разрешения явно при открытии экрана
+      if (Platform.OS === 'android' && permission && !permission.granted) {
+        try {
+          await requestPermission();
+        } catch (error) {
+          console.error('Error requesting camera permission:', error);
+        }
+      } else if (!permission?.granted) {
+        requestPermission();
+      }
+    };
+
+    // Небольшая задержка для Android, чтобы экран успел смонтироваться
+    const timer = setTimeout(() => {
+      requestCameraPermission();
+    }, Platform.OS === 'android' ? 100 : 0);
+
+    return () => clearTimeout(timer);
+  }, [permission, requestPermission]);
 
   const analyzeImage = async (imageUri: string) => {
     if (!authToken) {
@@ -373,12 +428,29 @@ const FoodScannerScreen = ({ navigation, route }: any) => {
     );
   }
 
+  // Исправление для Android: рендерим контент только после инициализации insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  if (Platform.OS === 'android' && !isInsetsReady) {
+    return (
+      <View style={styles.container}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          {/* Пустой экран пока insets не готовы */}
+        </View>
+      </View>
+    );
+  }
+
+  const safeAreaBottom = Math.max(insets.bottom, 0);
+  const baseBottomPadding = Platform.OS === 'ios' ? 40 : 24;
+  const bottomBarPadding = baseBottomPadding + safeAreaBottom;
+
   return (
     <View style={styles.container}>
       <CameraView
         ref={cameraRef}
         style={styles.camera}
-        facing="back"
+        {...(device ? { device } : { facing: 'back' })}
+        zoom={device?.neutralZoom ?? 0.15}
       >
         {/* Верхняя панель с кнопкой закрытия */}
         <View style={styles.topBar}>
@@ -409,7 +481,7 @@ const FoodScannerScreen = ({ navigation, route }: any) => {
 
         {/* Нижняя панель с кнопками */}
         <View style={styles.bottomBar}>
-          <BlurView intensity={60} tint="dark" style={styles.bottomBarBlur}>
+          <BlurView intensity={60} tint="dark" style={[styles.bottomBarBlur, { paddingBottom: bottomBarPadding }]}>
             <View style={styles.controlsContainer}>
               {/* Кнопка галереи */}
               <TouchableOpacity

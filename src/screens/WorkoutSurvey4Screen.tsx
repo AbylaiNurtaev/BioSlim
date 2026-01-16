@@ -145,19 +145,31 @@ const MuscleCard = React.memo(({ group, isSelected, onToggle }: MuscleCardProps)
     );
   }
 
-  // Фолбек без background (на всякий случай)
+  // Фолбек без background
   return (
     <AnimatedTouchableOpacity
       style={[styles.muscleCardBase, styles.muscleCardMale, cardStyle]}
       onPress={handlePress}
       activeOpacity={0.9}
     >
+      <LinearGradient
+        colors={['#FFFFFF', '#F8F9FA']}
+        style={styles.cardBackground}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+    >
       <View style={styles.cardContent}>
         <View style={styles.leftContentMale}>
+            <View style={styles.titleWrapper}>
           <Text style={styles.muscleTitleMale}>{group.title}</Text>
+              {group.subtitle && (
+                <Text style={styles.muscleSubtitleMale}>{group.subtitle}</Text>
+              )}
+            </View>
           <Checkbox />
         </View>
       </View>
+      </LinearGradient>
     </AnimatedTouchableOpacity>
   );
 });
@@ -171,20 +183,22 @@ const WorkoutSurvey4Screen = ({ navigation, route }: WorkoutSurvey4ScreenProps) 
   const gender = userProfile?.gender || userData?.gender || 'мужской';
   const isMale = gender === 'мужской' || gender === 'male';
 
+  // Временно убираем require для отсутствующих изображений
+  // TODO: Добавить изображения в assets/gym_men и assets/gym_women
   const muscleGroups = isMale ? [
-    { value: 'chest' as MuscleGroup, title: t('workoutSurvey.muscles.groups.chest.title', 'Грудь'), background: require('../../assets/gym_men/breasts.png') },
-    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина'), background: require('../../assets/gym_men/back.png') },
-    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи'), background: require('../../assets/gym_men/shoulders.png') },
-    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги'), background: require('../../assets/gym_men/legs.png') },
-    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки'), background: require('../../assets/gym_men/hands.png') },
-    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс'), background: require('../../assets/gym_men/abs.png') },
+    { value: 'chest' as MuscleGroup, title: t('workoutSurvey.muscles.groups.chest.title', 'Грудь') },
+    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина') },
+    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи') },
+    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги') },
+    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки') },
+    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс') },
   ] : [
-    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина'), subtitle: t('workoutSurvey.muscles.groups.back.subtitle', 'Широчайшие, ромбовидные'), image: require('../../assets/gym_women/back.png'), background: require('../../assets/gym_women/back-bg.jpg') },
-    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи'), subtitle: t('workoutSurvey.muscles.groups.shoulders.subtitle', 'Дельты, трапеции'), image: require('../../assets/gym_women/shoulder.png'), background: require('../../assets/gym_women/shoulder-bg.jpg') },
-    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки'), subtitle: t('workoutSurvey.muscles.groups.arms.subtitle', 'Бицепс, трицепс'), image: require('../../assets/gym_women/hands.png'), background: require('../../assets/gym_women/hands-bg.png') },
-    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги'), subtitle: t('workoutSurvey.muscles.groups.legs.subtitle', 'Квадрицепс, бицепс бедра'), image: require('../../assets/gym_women/legs.png'), background: require('../../assets/gym_women/legs-bg.jpg') },
-    { value: 'glutes' as MuscleGroup, title: t('workoutSurvey.muscles.groups.glutes.title', 'Ягодицы'), subtitle: t('workoutSurvey.muscles.groups.glutes.subtitle', 'Большая, средняя ягодичная'), image: require('../../assets/gym_women/popa.png'), background: require('../../assets/gym_women/popa-bg.png') },
-    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс'), subtitle: t('workoutSurvey.muscles.groups.abs.subtitle', 'Прямая, косые мышцы'), image: require('../../assets/gym_women/abs.png'), background: require('../../assets/gym_women/abs-bg.png') },
+    { value: 'back' as MuscleGroup, title: t('workoutSurvey.muscles.groups.back.title', 'Спина'), subtitle: t('workoutSurvey.muscles.groups.back.subtitle', 'Широчайшие, ромбовидные') },
+    { value: 'shoulders' as MuscleGroup, title: t('workoutSurvey.muscles.groups.shoulders.title', 'Плечи'), subtitle: t('workoutSurvey.muscles.groups.shoulders.subtitle', 'Дельты, трапеции') },
+    { value: 'arms' as MuscleGroup, title: t('workoutSurvey.muscles.groups.arms.title', 'Руки'), subtitle: t('workoutSurvey.muscles.groups.arms.subtitle', 'Бицепс, трицепс') },
+    { value: 'legs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.legs.title', 'Ноги'), subtitle: t('workoutSurvey.muscles.groups.legs.subtitle', 'Квадрицепс, бицепс бедра') },
+    { value: 'glutes' as MuscleGroup, title: t('workoutSurvey.muscles.groups.glutes.title', 'Ягодицы'), subtitle: t('workoutSurvey.muscles.groups.glutes.subtitle', 'Большая, средняя ягодичная') },
+    { value: 'abs' as MuscleGroup, title: t('workoutSurvey.muscles.groups.abs.title', 'Пресс'), subtitle: t('workoutSurvey.muscles.groups.abs.subtitle', 'Прямая, косые мышцы') },
   ];
 
   const toggleGroup = useCallback((group: MuscleGroup) => {
@@ -390,6 +404,12 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     letterSpacing: -0.5,
     lineHeight: 30,
+  },
+  muscleSubtitleMale: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#6B7280',
+    marginTop: 4,
   },
   imageContainerMale: {
     width: 140,

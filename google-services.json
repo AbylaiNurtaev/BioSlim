@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "255961025916",
+    "project_id": "bioslim-41813",
+    "storage_bucket": "bioslim-41813.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:255961025916:android:7a282346ca82eb1b5468f9",
+        "android_client_info": {
+          "package_name": "com.calify.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD9P5RtfzY_cthxnJMxChvZ-_MVfp4modI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

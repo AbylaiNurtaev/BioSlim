@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Image } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Image, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS } from '../constants/colors';
@@ -10,6 +10,8 @@ import { SkeletonLoader } from '../components/SkeletonLoader';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { useLanguage } from '../context/LanguageContext';
 import { translateText } from '../utils/translation';
+import { useHints } from '../hooks/useHints';
+import HintOverlay, { HintConfig } from '../components/HintOverlay';
 
 const getMealConfig = (t: (key: string) => string): Array<{
   type: MealType;
@@ -77,6 +79,7 @@ const NutritionScreen = ({ navigation, route }: any) => {
   const initialDate = route?.params?.targetDate || getTodayDate();
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [expandedMealIds, setExpandedMealIds] = useState<Set<string>>(new Set());
+  const [refreshing, setRefreshing] = useState(false); // Состояние для pull-to-refresh
 
   const { getNutritionByDate, dailyNutrition, isLoadingDate } = useNutrition();
   const { userProfile } = useOnboarding();
@@ -85,6 +88,52 @@ const NutritionScreen = ({ navigation, route }: any) => {
   const [translatedFoodNames, setTranslatedFoodNames] = useState<Record<string, string>>({});
 
   const lastProcessedRouteDate = useRef<string | null>(null);
+
+  // Refs для подсказок
+  const scrollViewRef = useRef<ScrollView>(null);
+  const gaugeRef = useRef<View>(null);
+  const mealsRef = useRef<View>(null);
+  const datePickerRef = useRef<View>(null);
+  
+  // Функция для скролла к элементу
+  const scrollToElement = useCallback((ref: React.RefObject<View>, offset: number = 100) => {
+    if (ref.current && scrollViewRef.current) {
+      ref.current.measureLayout(
+        scrollViewRef.current as any,
+        (x, y) => {
+          scrollViewRef.current?.scrollTo({
+            y: Math.max(0, y - offset),
+            animated: true,
+          });
+        },
+        () => {
+          // Fallback если measureLayout не работает
+          setTimeout(() => {
+            ref.current?.measure((fx, fy, width, height, px, py) => {
+              scrollViewRef.current?.scrollTo({
+                y: Math.max(0, py - offset),
+                animated: true,
+              });
+            });
+          }, 100);
+        }
+      );
+    }
+  }, []);
+
+  // Хук для управления подсказками
+  const {
+    hintsEnabled,
+    currentHint,
+    currentHintIndex,
+    totalHints,
+    showHint,
+    startHints,
+    nextHint,
+    skipHints,
+    closeHint,
+    isHintCompleted,
+  } = useHints();
 
   // Обновляем выбранную дату, если она приходит через параметры навигации
   // и принудительно обновляем данные для этой даты
@@ -108,6 +157,19 @@ const NutritionScreen = ({ navigation, route }: any) => {
     // значит она изменилась по другой причине (например, свайп), и ее нужно загрузить (без force)
     if (selectedDate !== lastProcessedRouteDate.current) {
       getNutritionByDate(selectedDate);
+    }
+  }, [selectedDate, getNutritionByDate]);
+
+  // Функция для обновления данных при pull-to-refresh
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      // Принудительно обновляем данные питания для выбранной даты
+      await getNutritionByDate(selectedDate, true);
+    } catch (error) {
+      console.error('Error refreshing nutrition:', error);
+    } finally {
+      setRefreshing(false);
     }
   }, [selectedDate, getNutritionByDate]);
 
@@ -154,6 +216,53 @@ const NutritionScreen = ({ navigation, route }: any) => {
     }
   }, [summaryProgress, gaugeProgressAnim, isLoading]);
 
+  // Запуск подсказок при первом входе
+  useEffect(() => {
+    if (!hintsEnabled || !userProfile || showHint) {
+      return;
+    }
+
+    // Небольшая задержка, чтобы элементы успели отрендериться
+    const timer = setTimeout(() => {
+      const hints: HintConfig[] = [
+        {
+          id: 'nutrition_gauge',
+          targetRef: gaugeRef,
+          title: String(t('hints.nutritionGauge.title')),
+          description: String(t('hints.nutritionGauge.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+          onNext: () => {
+            setTimeout(() => {
+              scrollToElement(mealsRef, 200);
+            }, 300);
+            nextHint();
+          },
+        },
+        {
+          id: 'nutrition_meals',
+          targetRef: mealsRef,
+          title: String(t('hints.nutritionMeals.title')),
+          description: String(t('hints.nutritionMeals.description')),
+          placement: 'top' as const,
+          offset: { x: 0, y: -10 },
+        },
+      ].filter((hint) => !isHintCompleted(hint.id));
+
+      if (hints.length > 0) {
+        // Скроллим к первому элементу
+        if (hints[0].targetRef) {
+          setTimeout(() => {
+            scrollToElement(hints[0].targetRef!, 100);
+          }, 500);
+        }
+        startHints(hints);
+      }
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [hintsEnabled, userProfile, showHint, startHints, isHintCompleted, t, scrollToElement, nextHint]);
+
   const hasSummaryData =
     consumed.calories > 0 ||
     Object.values(nutritionForDate?.meals || {}).some((mealEntries: NutritionEntry[]) => (mealEntries || []).length > 0);
@@ -197,7 +306,7 @@ const NutritionScreen = ({ navigation, route }: any) => {
     ];
 
             return (
-      <View style={styles.summaryCard}>
+      <View ref={gaugeRef} style={styles.summaryCard}>
         <View style={styles.summaryHeader}>
           <View>
             <Text style={styles.summaryLabel}>{t('nutrition.summary')}</Text>
@@ -290,7 +399,7 @@ const NutritionScreen = ({ navigation, route }: any) => {
                     <View style={styles.macroHeader}>
                       <Text style={styles.macroSummaryLabel}>{macro.label}</Text>
                       <Text style={[styles.macroSummaryValue, !hasSummaryData && styles.macroValueEmpty]}>
-                        {hasSummaryData ? Math.round(macro.consumed) : 0}/{macro.target}г
+                        {hasSummaryData ? Math.round(macro.consumed) : 0}/{macro.target}{t('notes.gramsUnit')}
                       </Text>
                     </View>
                     <View style={styles.macroSummaryBar}>
@@ -463,8 +572,17 @@ const NutritionScreen = ({ navigation, route }: any) => {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView 
+        ref={scrollViewRef}
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
       >
         {renderDailySummary()}
 
@@ -497,7 +615,7 @@ const NutritionScreen = ({ navigation, route }: any) => {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.mealsSection}>
+        <View ref={mealsRef} style={styles.mealsSection}>
           <Text style={styles.sectionTitle}>{t('nutrition.meals')}</Text>
           {MEAL_CONFIG.map(renderMealCard)}
         </View>
@@ -505,6 +623,16 @@ const NutritionScreen = ({ navigation, route }: any) => {
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
+      {/* Подсказки */}
+      <HintOverlay
+        visible={showHint}
+        hint={currentHint}
+        onClose={closeHint}
+        onNext={nextHint}
+        onSkip={skipHints}
+        totalHints={totalHints}
+        currentHintIndex={currentHintIndex}
+      />
     </SafeAreaView>
   );
 };

@@ -46,7 +46,7 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   } = useOnboarding();
   
   const { startSSOFlow } = useSSO();
-  const { getToken } = useAuth();
+  const { getToken, signOut } = useAuth();
   const { user } = useUser();
   const navigation = useNavigation();
   const [isLoading, setIsLoading] = useState(false);
@@ -158,7 +158,20 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
         'Аккаунт не найден',
         'Пользователь с таким Google аккаунтом не найден. Хотите зарегистрироваться?',
         [
-          { text: 'Нет', style: 'cancel' },
+          { 
+            text: 'Нет', 
+            style: 'cancel',
+            onPress: async () => {
+              // Очищаем кэш Google (Clerk сессию)
+              try {
+                console.log('🧹 Очищаем кэш Google после отказа от регистрации');
+                await signOut();
+                console.log('✅ Кэш Google очищен');
+              } catch (error) {
+                console.error('❌ Ошибка при очистке кэша Google:', error);
+              }
+            }
+          },
           { 
             text: 'Да, зарегистрироваться', 
             onPress: () => {
@@ -274,6 +287,68 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
     if (hasOnboardingData && !forceNew) {
       console.log('✅ Onboarding data found. Registering immediately.');
       
+      // ВАЖНО: Проверяем, является ли пользователь существующим
+      // googleSignInApi уже обработал существующего пользователя и сохранил токен
+      const isExistingUser = responseData.isNewUser === false || 
+                             responseData.action === 'logged_in' || 
+                             (responseData.access_token && responseData.isNewUser === false);
+      
+      if (isExistingUser) {
+        console.log('⚠️ Existing user detected during signup flow - showing alert');
+        setIsLoading(false);
+        
+        // googleSignInApi уже сохранил токен и загрузил профиль для существующих пользователей
+        // Просто показываем alert и переходим на главный экран
+        Alert.alert(
+          String(t('auth.accountExistsTitle')),
+          String(t('auth.googleAccountLinked')),
+          [
+            { 
+              text: String(t('auth.cancel')), 
+              style: 'cancel',
+              onPress: async () => {
+                try {
+                  await signOut();
+                } catch (e) {
+                  console.error('Error signing out:', e);
+                }
+              }
+            },
+            {
+              text: String(t('auth.login')),
+              onPress: async () => {
+                setIsLoading(true);
+                
+                // Если токен еще не сохранен (крайний случай), сохраняем его
+                if (responseData.access_token && responseData.user) {
+                  await saveAuthToken(responseData.access_token, responseData.user);
+                  await loadUserProfile(responseData.access_token);
+                  
+                  try {
+                    if (registerDeviceNotifications) await registerDeviceNotifications(language);
+                  } catch (e) {
+                    console.warn('Failed to register device notifications:', e);
+                  }
+                }
+                
+                setIsNewUserInOnboarding(false);
+                setIsLoading(false);
+                
+                // Вызываем onSuccess для навигации
+                if (isSignupIntent) {
+                  onSuccess?.();
+                } else {
+                  setTimeout(() => {
+                    onSuccess?.();
+                  }, 100);
+                }
+              }
+            }
+          ]
+        );
+        return;
+      }
+      
       setIsLoading(false);
       
       // Если mode === 'signup', вызываем onSuccess для навигации на экран загрузки
@@ -283,6 +358,42 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
       }
       
       const onboardingToken = responseData.access_token || responseData.idToken || clerkSessionToken;
+      
+      // Загружаем goalDays, goalStartDate, goalEndDate из AsyncStorage если их нет в userData
+      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+      let goalDaysValue = userData.goalDays;
+      let goalStartDate = userData.goalStartDate;
+      let goalEndDate = userData.goalEndDate;
+      
+      if (!goalDaysValue) {
+        try {
+          const saved = await AsyncStorage.getItem('userData_goalDays');
+          if (saved) goalDaysValue = JSON.parse(saved);
+        } catch (e) {}
+      }
+      if (!goalStartDate) {
+        try {
+          const saved = await AsyncStorage.getItem('userData_goalStartDate');
+          if (saved) goalStartDate = JSON.parse(saved);
+        } catch (e) {}
+      }
+      if (!goalEndDate) {
+        try {
+          const saved = await AsyncStorage.getItem('userData_goalEndDate');
+          if (saved) goalEndDate = JSON.parse(saved);
+        } catch (e) {}
+      }
+      
+      // Вычисляем даты если есть goalDays
+      if (goalDaysValue && (!goalStartDate || !goalEndDate)) {
+        const now = new Date();
+        if (!goalStartDate) goalStartDate = now.toISOString();
+        if (!goalEndDate) {
+          const endDate = new Date(now);
+          endDate.setDate(endDate.getDate() + goalDaysValue);
+          goalEndDate = endDate.toISOString();
+        }
+      }
       
       // Формируем чистый объект данных
       const finalOnboardingData: any = {
@@ -302,12 +413,33 @@ const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
       if (userData.useManualCalories && userData.manualDailyCalories) {
         finalOnboardingData.manualDailyCalories = userData.manualDailyCalories;
       }
+      
+      // ПРИНУДИТЕЛЬНО добавляем goalDays, goalStartDate, goalEndDate
+      if (goalDaysValue !== undefined && goalDaysValue !== null) {
+        finalOnboardingData.goalDays = goalDaysValue;
+      }
+      if (goalStartDate) {
+        finalOnboardingData.goalStartDate = goalStartDate;
+      }
+      if (goalEndDate) {
+        finalOnboardingData.goalEndDate = goalEndDate;
+      }
+      
+      console.log('🚨 GoogleSignInButton - finalOnboardingData:', JSON.stringify(finalOnboardingData, null, 2));
+      console.log('🚨 GoogleSignInButton - goalDays/goalStartDate/goalEndDate:', {
+        goalDays: finalOnboardingData.goalDays,
+        goalStartDate: finalOnboardingData.goalStartDate,
+        goalEndDate: finalOnboardingData.goalEndDate
+      });
 
       try {
-          const completeResponse = await apiService.completeOnboarding(
-            onboardingToken,
-            finalOnboardingData
-          );
+          // ИСПОЛЬЗУЕМ НОВЫЙ ФОРМАТ - объект вместо строки + второй параметр
+          const completeResponse = await apiService.completeOnboarding({
+            idToken: onboardingToken,
+            isClerkToken: true,
+            userId: userId,
+            onboardingData: finalOnboardingData
+          });
           
           if (completeResponse.success && completeResponse.data) {
             // Сохраняем токен асинхронно

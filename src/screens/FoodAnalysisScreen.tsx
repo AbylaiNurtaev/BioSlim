@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Alert, TextInput, Modal } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Alert, TextInput, Modal, Platform, InteractionManager, LayoutAnimation, UIManager, Share, Dimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import { Plus, Check, Edit2, Scale, Flame, Pencil } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
 import { FoodAnalysis, MealType, NutritionEntry, NutritionLogInput, apiService } from '../services/api';
@@ -11,7 +12,7 @@ import { useOnboarding } from '../context/OnboardingContext';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { useLanguage } from '../context/LanguageContext';
 import { translateText } from '../utils/translation';
-import { LayoutAnimation, Platform, UIManager } from 'react-native';
+import * as Sharing from 'expo-sharing';
 
 interface FoodAnalysisScreenProps {
   navigation: any;
@@ -61,6 +62,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   const { analysisData, imageUri, mealType: routeMealType, date } = route.params;
   const { authToken } = useOnboarding();
   const { t, language } = useLanguage();
+  const insets = useSafeAreaInsets();
   const [translatedFoodName, setTranslatedFoodName] = React.useState<string>('');
   const {
     addNutritionEntry,
@@ -68,6 +70,30 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     getNutritionByDate,
     findEntry,
   } = useNutrition();
+  
+  // Исправление для Android: отслеживаем инициализацию insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  // ВАЖНО: проверяем, что insets были обновлены хотя бы один раз
+  // Используем состояние для условного рендеринга, чтобы не нарушать правила хуков
+  const [isInsetsReady, setIsInsetsReady] = useState(Platform.OS !== 'android');
+  const prevInsets = useRef({ top: 0, bottom: 0 });
+  
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      // Проверяем, что insets были обновлены (изменились с начальных значений)
+      // Это означает, что SafeAreaProvider инициализировал insets
+      const hasChanged = insets.top !== prevInsets.current.top || insets.bottom !== prevInsets.current.bottom;
+      
+      if (hasChanged) {
+        prevInsets.current = { top: insets.top, bottom: insets.bottom };
+        // Даем небольшую задержку, чтобы убедиться, что layout пересчитан
+        const timer = setTimeout(() => {
+          setIsInsetsReady(true);
+        }, 50);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [insets.top, insets.bottom]);
 
   // Проверяем структуру данных - может быть вложенная или прямая структура
   let initialFoodAnalysis: FoodAnalysis;
@@ -114,6 +140,9 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [selectedMealType, setSelectedMealType] = useState<MealType>(mealTypeNormalized);
   const [showMealTypeSelector, setShowMealTypeSelector] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const shareImageRef = useRef<View>(null);
+  const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
 
   // Состояния для редактирования
   const [editedName, setEditedName] = useState(decodedInitialName);
@@ -149,6 +178,23 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   useEffect(() => {
     setSelectedMealType(mealTypeNormalized);
   }, [mealTypeNormalized]);
+
+  // Получаем размеры изображения для сохранения пропорций
+  useEffect(() => {
+    if (imageUri) {
+      Image.getSize(
+        imageUri,
+        (width, height) => {
+          setImageDimensions({ width, height });
+        },
+        (error) => {
+          console.error('Error getting image size:', error);
+          // Fallback на стандартные размеры
+          setImageDimensions({ width: 400, height: 320 });
+        }
+      );
+    }
+  }, [imageUri]);
 
   // Улучшенная логика перевода
   useEffect(() => {
@@ -510,15 +556,178 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
     }
   };
 
+  const handleShareToStories = async () => {
+    if (!imageUri) {
+      Alert.alert(t('foodAnalysis.error') as string, 'Нет изображения для шаринга');
+      return;
+    }
+
+    setIsSharing(true);
+
+    try {
+      const displayName = translatedFoodName || decodeIfEncoded(foodAnalysis.identifiedFood);
+      const portionData = (foodAnalysis.nutritionFactsPerPortion || {}) as any;
+      const calories = parseToNumber(portionData?.calories);
+      const protein = parseToNumber(portionData?.protein);
+      const fat = parseToNumber(portionData?.fat);
+      const carbs = parseToNumber(portionData?.carbs);
+
+      // Используем react-native-view-shot для создания скриншота с текстом
+      let shareUri = imageUri;
+      try {
+        const { captureRef } = require('react-native-view-shot');
+        if (shareImageRef.current) {
+          // Вычисляем высоту для шаринга
+          const screenWidth = Dimensions.get('window').width;
+          let shareImageHeight = 320;
+          if (imageDimensions) {
+            const aspectRatio = imageDimensions.height / imageDimensions.width;
+            shareImageHeight = screenWidth * aspectRatio;
+            if (shareImageHeight > 800) shareImageHeight = 800;
+            if (shareImageHeight < 400) shareImageHeight = 400;
+          }
+          
+          // Обновляем размеры скрытого View
+          shareImageRef.current.setNativeProps({
+            style: {
+              width: screenWidth,
+              height: shareImageHeight,
+            }
+          });
+          
+          // Небольшая задержка для рендеринга
+          await new Promise(resolve => setTimeout(resolve, 150));
+          
+          shareUri = await captureRef(shareImageRef.current, {
+            format: 'jpg',
+            quality: 0.9,
+            result: 'tmpfile',
+          });
+        }
+      } catch (error) {
+        console.error('Error capturing view:', error);
+        // Используем оригинальное изображение как fallback
+        shareUri = imageUri;
+      }
+
+      // Проверяем, доступен ли Sharing
+      const isAvailable = await Sharing.isAvailableAsync();
+      if (isAvailable) {
+        await Sharing.shareAsync(shareUri);
+      } else {
+        // Fallback на встроенный Share API
+        await Share.share({
+          url: shareUri,
+          message: `${displayName}\n${calories} ккал\nБелки: ${protein}г | Жиры: ${fat}г | Углеводы: ${carbs}г`,
+        });
+      }
+    } catch (error) {
+      console.error('Share error:', error);
+      Alert.alert(t('foodAnalysis.error') as string, 'Не удалось поделиться изображением');
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
   const renderImageHeader = () => {
     // Если нет изображения (ручной ввод), не показываем заголовок с картинкой
     if (!imageUri) {
       return null;
     }
 
+    const displayName = translatedFoodName || decodeIfEncoded(foodAnalysis.identifiedFood);
+    const portionData = (foodAnalysis.nutritionFactsPerPortion || {}) as any;
+    const calories = parseToNumber(portionData?.calories);
+    const protein = parseToNumber(portionData?.protein);
+    const fat = parseToNumber(portionData?.fat);
+    const carbs = parseToNumber(portionData?.carbs);
+
+    const screenWidth = Dimensions.get('window').width;
+    // Для отображения - фиксированная высота (обрезаем)
+    const displayHeight = 320;
+    // Для шаринга - используем полную высоту изображения
+    let shareImageHeight = 320;
+    if (imageDimensions) {
+      const aspectRatio = imageDimensions.height / imageDimensions.width;
+      shareImageHeight = screenWidth * aspectRatio;
+      // Ограничиваем максимальную высоту для шаринга
+      if (shareImageHeight > 800) {
+        shareImageHeight = 800;
+      }
+      // Ограничиваем минимальную высоту
+      if (shareImageHeight < 400) {
+        shareImageHeight = 400;
+      }
+    }
+
     return (
       <View style={styles.imageContainer}>
-        {imageUri && <Image source={{ uri: imageUri }} style={styles.foodImage} />}
+        {/* Оригинальное изображение для отображения (обрезаем по высоте) */}
+        <View style={[styles.imageWrapper, { height: displayHeight }]}>
+          {imageUri && (
+            <Image 
+              source={{ uri: imageUri }} 
+              style={styles.foodImage}
+              resizeMode="cover"
+            />
+          )}
+        </View>
+
+        {/* Скрытый View для создания скриншота с текстом (не виден пользователю, находится вне экрана) */}
+        <View 
+          ref={shareImageRef} 
+          collapsable={false} 
+          style={[styles.shareImageContainer, { 
+            position: 'absolute', 
+            left: -screenWidth * 2, // Выносим за пределы экрана
+            top: 0,
+            width: screenWidth, 
+            height: shareImageHeight,
+            opacity: 1, // Делаем видимым для view-shot, но вне экрана
+          }]}
+          pointerEvents="none"
+        >
+          {imageUri && (
+            <Image 
+              source={{ uri: imageUri }} 
+              style={[styles.shareFoodImage, { width: screenWidth, height: shareImageHeight }]} 
+              resizeMode="cover"
+            />
+          )}
+          
+          {/* Наложение текста поверх изображения */}
+          <View style={[styles.shareTextOverlay, { width: screenWidth, height: shareImageHeight }]}>
+            {/* Ккал и БЖУ в одном контейнере, центрированы */}
+            <View style={styles.shareTopCenter}>
+              {/* Ккал в одну строку */}
+              <View style={styles.shareCaloriesRow}>
+                <Text style={styles.shareCaloriesValue}>{calories}</Text>
+                <Text style={styles.shareCaloriesLabel}>ккал</Text>
+              </View>
+              
+              {/* БЖУ под ккал, в ряд */}
+              <View style={styles.shareMacrosRow}>
+                <View style={styles.shareMacroItem}>
+                  <Text style={styles.shareMacroValue}>{carbs.toFixed(1)}</Text>
+                  <Text style={styles.shareMacroLabel}>Углеводы</Text>
+                </View>
+                <View style={styles.shareMacroItem}>
+                  <Text style={styles.shareMacroValue}>{protein.toFixed(1)}</Text>
+                  <Text style={styles.shareMacroLabel}>Белки</Text>
+                </View>
+                <View style={styles.shareMacroItem}>
+                  <Text style={styles.shareMacroValue}>{fat.toFixed(1)}</Text>
+                  <Text style={styles.shareMacroLabel}>Жиры</Text>
+                </View>
+              </View>
+            </View>
+            
+            {/* Название приложения внизу */}
+            <View style={styles.shareAppHeader}>
+              <Text style={styles.shareAppName}>BioSlim - AI Calorie Tracker</Text>
+            </View>
+          </View>
+        </View>
 
         {/* Кнопка назад */}
         <TouchableOpacity
@@ -528,6 +737,31 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
           <View style={styles.backButtonCircle}>
             <Text style={styles.backButtonText}>←</Text>
           </View>
+        </TouchableOpacity>
+
+        {/* Кнопка поделиться в Stories */}
+        <TouchableOpacity
+          style={styles.shareButton}
+          onPress={handleShareToStories}
+          disabled={isSharing}
+          activeOpacity={0.9}
+        >
+          <BlurView
+            intensity={70}
+            tint="light"
+            style={styles.shareButtonBlur}
+          >
+            <View style={styles.shareButtonContent}>
+              <View style={styles.shareButtonIconContainer}>
+                <Image 
+                  source={require('../../assets/icons/Instagram-Logo-Free-Pictures-png.png')} 
+                  style={styles.shareButtonIcon}
+                  resizeMode="contain"
+                />
+              </View>
+              <Text style={styles.shareButtonText}>Поделиться</Text>
+            </View>
+          </BlurView>
         </TouchableOpacity>
       </View>
     );
@@ -694,7 +928,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
       onRequestClose={() => setIsEditing(false)}
     >
       <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
+      <View style={[styles.modalContent, { paddingBottom: modalContentPaddingBottom }]}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>{t('foodAnalysis.edit') as string}</Text>
             <TouchableOpacity onPress={() => setIsEditing(false)}>
@@ -702,7 +936,10 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.modalScroll}>
+          <ScrollView
+            style={styles.modalScroll}
+            contentContainerStyle={{ paddingBottom: modalScrollPaddingBottom }}
+          >
             {isAnalyzing ? (
               <View style={styles.skeletonContainer}>
                 {/* Скелетон */}
@@ -828,6 +1065,30 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
   const buttonIsActive = isSaved || isSaving || existingEntry;
   const buttonColor = buttonIsActive ? '#F97316' : '#111214';
 
+  // Исправление для Android: рендерим контент только после инициализации insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  if (Platform.OS === 'android' && !isInsetsReady) {
+    return (
+      <LinearGradient
+        colors={['#FFFFFF', '#FAFAFA']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={styles.containerGradient}
+      >
+        <View style={styles.container}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+            {/* Пустой экран пока insets не готовы */}
+          </View>
+        </View>
+      </LinearGradient>
+    );
+  }
+
+  const bottomInset = Platform.OS === 'android' ? Math.max(insets.bottom, 24) : insets.bottom;
+  const footerPaddingBottom = 0 + bottomInset;
+  const modalContentPaddingBottom = 0;
+  const modalScrollPaddingBottom = 40 + bottomInset;
+
   return (
     <LinearGradient
       colors={['#FFFFFF', '#FAFAFA']}
@@ -880,7 +1141,7 @@ const FoodAnalysisScreen: React.FC<FoodAnalysisScreenProps> = ({ navigation, rou
 
       {renderEditModal()}
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: footerPaddingBottom }]}>
           <TouchableOpacity
             style={[styles.saveButton, { backgroundColor: buttonColor }]}
             onPress={handleSaveMeal}
@@ -962,12 +1223,166 @@ const styles = StyleSheet.create({
     paddingTop: 24,
   },
   imageContainer: {
-    height: 320,
     position: 'relative',
+    width: '100%',
+    height: 320,
+    overflow: 'hidden',
+  },
+  imageWrapper: {
+    width: '100%',
+    height: 320,
+    backgroundColor: '#000',
+    overflow: 'hidden',
+  },
+  shareImageContainer: {
+    position: 'absolute',
+    overflow: 'hidden',
   },
   foodImage: {
     width: '100%',
     height: '100%',
+  },
+  shareFoodImage: {
+    width: '100%',
+    height: '100%',
+  },
+  shareTextOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 32,
+    paddingBottom: 32,
+    paddingHorizontal: 24,
+    justifyContent: 'space-between',
+  },
+  shareAppHeader: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareAppName: {
+    fontSize: 12,
+    fontWeight: '300',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.6)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+    letterSpacing: 0.3,
+  },
+  shareTopCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 0,
+  },
+  shareCaloriesRow: {
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 0,
+    marginBottom: 3,
+  },
+  shareCaloriesValue: {
+    fontSize: 32,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.7)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 10,
+    letterSpacing: -0.5,
+    paddingHorizontal: 4, // Дополнительный padding для теней
+    paddingVertical: 2, // Дополнительный padding для теней
+  },
+  shareCaloriesLabel: {
+    fontSize: 16,
+    fontWeight: '300',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+    letterSpacing: 0.2,
+    paddingHorizontal: 2, // Дополнительный padding для теней
+  },
+  shareMacrosRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 20,
+    paddingHorizontal: 12, // Увеличенный отступ для теней
+  },
+  shareMacroItem: {
+    alignItems: 'center',
+    minWidth: 60,
+    paddingHorizontal: 8, // Увеличенный отступ для теней
+    paddingVertical: 4, // Вертикальный отступ для теней
+  },
+  shareMacroValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.7)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
+    letterSpacing: -0.3,
+    paddingHorizontal: 4, // Дополнительный padding для теней
+    paddingVertical: 2, // Дополнительный padding для теней
+  },
+  shareMacroLabel: {
+    fontSize: 11,
+    fontWeight: '300',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+    marginTop: 3,
+    letterSpacing: 0.1,
+    paddingHorizontal: 2, // Дополнительный padding для теней
+  },
+  shareButton: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    zIndex: 100,
+    borderRadius: 25,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  shareButtonBlur: {
+    borderRadius: 25,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.49)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  shareButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 8,
+    
+  },
+  shareButtonIconContainer: {
+    width: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  shareButtonIcon: {
+    width: 20,
+    height: 20,
+  },
+  shareButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+    textShadowColor: 'rgba(0, 0, 0, 0.21)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   backButton: {
     position: 'absolute',

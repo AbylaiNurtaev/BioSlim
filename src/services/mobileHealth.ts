@@ -15,21 +15,62 @@ export interface HealthResult {
   error?: string;
 }
 
-const HEALTH_PERMISSIONS = {
+// Используем константы из react-native-health для правильного запроса разрешений
+const getHealthPermissions = (Health: any) => {
+  // Пробуем разные варианты структуры констант
+  if (Health && Health.Constants && Health.Constants.Permissions) {
+    return {
+      permissions: {
+        read: [
+          Health.Constants.Permissions.StepCount,
+          Health.Constants.Permissions.DistanceWalkingRunning,
+          Health.Constants.Permissions.ActiveEnergyBurned,
+          Health.Constants.Permissions.MindfulSession,
+          Health.Constants.Permissions.HeartRate,
+        ],
+        write: [],
+      },
+    };
+  }
+  // Альтернативный вариант (без Constants)
+  if (Health && Health.Permissions) {
+    return {
+      permissions: {
+        read: [
+          Health.Permissions.Steps || Health.Permissions.StepCount,
+          Health.Permissions.DistanceWalkingRunning,
+          Health.Permissions.ActiveEnergyBurned,
+          Health.Permissions.MindfulSession,
+          Health.Permissions.HeartRate,
+        ],
+        write: [],
+      },
+    };
+  }
+  // Fallback на строки, если константы недоступны
+  return {
+    permissions: {
+      read: [
+        'StepCount',
+        'DistanceWalkingRunning',
+        'ActiveEnergyBurned',
+        'MindfulSession',
+        'HeartRate',
+      ],
+      write: [],
+    },
+  };
+};
+
+type HealthPermissions = {
   permissions: {
-    read: [
-      'StepCount',
-      'DistanceWalkingRunning',
-      'ActiveEnergyBurned',
-      'MindfulSession',
-      'HeartRate',
-    ],
-    write: [],
-  },
+    read: string[];
+    write: string[];
+  };
 };
 
 type HealthModule = {
-  initHealthKit?: (permissions: typeof HEALTH_PERMISSIONS, callback: (error?: string) => void) => void;
+  initHealthKit?: (permissions: HealthPermissions, callback: (error?: string) => void) => void;
   getStepCount?: (options: any, callback: (error: string | null, result?: { value: number }) => void) => void;
   getDistanceWalkingRunning?: (options: any, callback: (error: string | null, result?: { value: number }) => void) => void;
   getActiveEnergyBurned?: (options: any, callback: (error: string | null, result?: { value: number }) => void) => void;
@@ -79,16 +120,56 @@ const initHealthKit = async (): Promise<HealthModule | null> => {
 
   const Health = getHealthModule();
 
-  if (!Health || !Health.initHealthKit) {
+  if (!Health) {
+    console.warn('react-native-health module not available');
+    return null;
+  }
+
+  // Получаем правильные разрешения с использованием констант
+  const permissions = getHealthPermissions(Health);
+
+  // Пробуем использовать requestAuthorization, если доступен (более явный способ)
+  if (Health.requestAuthorization && typeof Health.requestAuthorization === 'function') {
+    try {
+      console.log('🔐 Запрашиваем разрешения Apple Health через requestAuthorization...');
+      const result = await Health.requestAuthorization(permissions);
+      if (result) {
+        console.log('✅ Apple Health разрешения получены через requestAuthorization');
+        return Health;
+      } else {
+        console.warn('⚠️ requestAuthorization вернул false, но продолжаем...');
+        // Продолжаем, так как разрешения могли быть предоставлены ранее
+      }
+    } catch (error) {
+      console.warn('⚠️ requestAuthorization не сработал, пробуем initHealthKit:', error);
+    }
+  }
+
+  // Используем initHealthKit как fallback
+  if (!Health.initHealthKit) {
+    console.warn('initHealthKit not found in react-native-health');
     return null;
   }
 
   return new Promise((resolve) => {
-    Health.initHealthKit(HEALTH_PERMISSIONS, (error: string | undefined) => {
+    console.log('🔐 Запрашиваем разрешения Apple Health через initHealthKit...', permissions);
+    Health.initHealthKit(permissions, (error: string | undefined) => {
       if (error) {
-        console.warn('initHealthKit error:', error);
-        resolve(null);
+        console.warn('❌ initHealthKit error:', error);
+        // Проверяем, является ли ошибка отказом в разрешениях
+        // Если это просто предупреждение о том, что разрешения уже запрошены, продолжаем
+        const errorLower = error.toLowerCase();
+        if (errorLower.includes('already') || 
+            errorLower.includes('authorized') || 
+            errorLower.includes('permission') && !errorLower.includes('denied')) {
+          console.log('⚠️ Разрешения уже были запрошены ранее, продолжаем...');
+          resolve(Health);
+        } else {
+          console.error('❌ Не удалось получить разрешения Apple Health:', error);
+          resolve(null);
+        }
       } else {
+        console.log('✅ Apple Health разрешения получены через initHealthKit');
         resolve(Health);
       }
     });
@@ -224,39 +305,68 @@ const queryLatestSample = (
   });
 
 const fetchAppleHealthSummary = async (): Promise<HealthResult> => {
-  const Health = await initHealthKit();
+  try {
+    const Health = await initHealthKit();
 
-  if (!Health) {
+    if (!Health) {
+      return {
+        success: false,
+        error: 'Не удалось подключиться к Apple Health. Проверьте разрешения в настройках приложения.',
+      };
+    }
+
+    const { startDate, endDate } = createDateRange();
+    const baseOptions = { startDate, endDate };
+
+    console.log('📊 Запрашиваем данные Apple Health за период:', { startDate, endDate });
+
+    const [steps, distanceMeters, energy, mindfulMinutes, heartRate] = await Promise.all([
+      queryValue(Health.getStepCount, baseOptions),
+      queryValue(Health.getDistanceWalkingRunning, baseOptions),
+      queryValue(Health.getActiveEnergyBurned, baseOptions),
+      Health.getMindfulMinutes
+        ? queryValue(Health.getMindfulMinutes, baseOptions)
+        : querySamples(Health.getMindfulSamples, baseOptions),
+      queryLatestSample(Health.getHeartRateSamples, baseOptions),
+    ]);
+
+    console.log('📊 Получены данные Apple Health:', {
+      steps,
+      distanceKm: distanceMeters / 1000,
+      energy,
+      mindfulMinutes,
+      heartRate,
+    });
+
+    // Проверяем, есть ли хотя бы какие-то данные
+    const hasData = steps > 0 || distanceMeters > 0 || energy > 0 || mindfulMinutes > 0 || heartRate !== null;
+
+    if (!hasData) {
+      console.warn('⚠️ Данные Apple Health пусты. Возможно, нет данных за сегодня или разрешения не предоставлены.');
+      return {
+        success: false,
+        error: 'Нет данных за сегодня. Убедитесь, что разрешения предоставлены и данные записываются в Apple Health.',
+      };
+    }
+
+    return {
+      success: true,
+      data: {
+        steps: Math.round(steps),
+        distanceKm: Number((distanceMeters / 1000).toFixed(2)),
+        activeEnergy: Math.round(energy),
+        mindfulMinutes: Math.round(mindfulMinutes),
+        heartRate: heartRate ? Math.round(heartRate) : null,
+        lastSync: new Date().toISOString(),
+      },
+    };
+  } catch (error) {
+    console.error('❌ Ошибка при получении данных Apple Health:', error);
     return {
       success: false,
-      error: 'Не удалось подключиться к Apple Health',
+      error: `Ошибка при чтении данных: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`,
     };
   }
-
-  const { startDate, endDate } = createDateRange();
-  const baseOptions = { startDate, endDate };
-
-  const [steps, distanceMeters, energy, mindfulMinutes, heartRate] = await Promise.all([
-    queryValue(Health.getStepCount, baseOptions),
-    queryValue(Health.getDistanceWalkingRunning, baseOptions),
-    queryValue(Health.getActiveEnergyBurned, baseOptions),
-    Health.getMindfulMinutes
-      ? queryValue(Health.getMindfulMinutes, baseOptions)
-      : querySamples(Health.getMindfulSamples, baseOptions),
-    queryLatestSample(Health.getHeartRateSamples, baseOptions),
-  ]);
-
-  return {
-    success: true,
-    data: {
-      steps: Math.round(steps),
-      distanceKm: Number((distanceMeters / 1000).toFixed(2)),
-      activeEnergy: Math.round(energy),
-      mindfulMinutes: Math.round(mindfulMinutes),
-      heartRate: heartRate ? Math.round(heartRate) : null,
-      lastSync: new Date().toISOString(),
-    },
-  };
 };
 
 const sumGoogleFitDailyValues = (samples: any[], valueKey: string) =>

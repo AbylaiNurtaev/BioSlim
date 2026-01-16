@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from 'react';
-import { Image, StyleSheet, View, TouchableOpacity, Dimensions, Text, Animated } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image, StyleSheet, View, TouchableOpacity, Dimensions, Text, Animated, Platform } from 'react-native';
 import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { ScanLine, UserPlus } from 'lucide-react-native';
+import { ScanLine } from 'lucide-react-native';
 import { COLORS } from '../constants/colors';
 import Svg, { Path } from 'react-native-svg';
 import { useLanguage } from '../context/LanguageContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CENTER_BUTTON_SIZE = 64;
@@ -13,19 +14,52 @@ const CENTER_BUTTON_RADIUS = 32;
 // Screens
 import NotesScreen from '../screens/NotesScreen';
 import ProfileScreen from '../screens/ProfileScreen';
-import WorkoutsMainScreen from '../screens/WorkoutsMainScreen';
+import LeaderboardScreen from '../screens/LeaderboardScreen';
 import NutritionScreen from '../screens/NutritionScreen';
 import FoodScannerScreen from '../screens/FoodScannerScreen';
+import { Trophy } from 'lucide-react-native';
 
 const Tab = createBottomTabNavigator();
 
 // Кастомный TabBar с вырезом в центре
 const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => {
   const centerX = SCREEN_WIDTH / 2;
-  const tabBarHeight = 80;
+  const tabBarHeight = 55;
   const buttonRadius = CENTER_BUTTON_RADIUS;
   const buttonY = tabBarHeight - buttonRadius - 10; // Позиция кнопки относительно навбара
   const notchDepth = 25; // Глубина выреза
+  const insets = useSafeAreaInsets();
+  
+  // Исправление для Android: отслеживаем инициализацию insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  // ВАЖНО: проверяем, что insets были обновлены хотя бы один раз
+  const [isInsetsReady, setIsInsetsReady] = useState(Platform.OS !== 'android');
+  const prevInsets = useRef({ top: 0, bottom: 0 });
+  
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      // Проверяем, что insets были обновлены (изменились с начальных значений)
+      // Это означает, что SafeAreaProvider инициализировал insets
+      const hasChanged = insets.top !== prevInsets.current.top || insets.bottom !== prevInsets.current.bottom;
+      
+      if (hasChanged) {
+        prevInsets.current = { top: insets.top, bottom: insets.bottom };
+        // Даем небольшую задержку, чтобы убедиться, что layout пересчитан
+        const timer = setTimeout(() => {
+          setIsInsetsReady(true);
+        }, 50);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [insets.top, insets.bottom]);
+  
+  // Используем минимальное значение для Android, если insets еще не готовы
+  // Стандартный отступ для Android навигационной панели обычно 24px
+  const safeAreaBottom = Platform.OS === 'android' && !isInsetsReady 
+    ? 24 
+    : Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 0);
+  const navBarTopSpacing = 16;
+  const totalTabBarHeight = tabBarHeight + safeAreaBottom;
   
   // Анимация для скрытия/показа навбара
   const translateY = useRef(new Animated.Value(0)).current;
@@ -85,6 +119,8 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
     Q ${curveControl2} 0 ${rightEnd} 0
     L ${SCREEN_WIDTH} 0
     L ${SCREEN_WIDTH} ${tabBarHeight}
+    L ${SCREEN_WIDTH} ${totalTabBarHeight}
+    L 0 ${totalTabBarHeight}
     Z
   `;
 
@@ -93,6 +129,7 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
       style={[
         styles.tabBarWrapper,
         {
+          height: totalTabBarHeight,
           transform: [{ translateY }],
           opacity,
         },
@@ -101,8 +138,9 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
       {/* Фон с вырезом через SVG */}
       <Svg
         width={SCREEN_WIDTH}
-        height={tabBarHeight}
+        height={totalTabBarHeight}
         style={styles.tabBarSvg}
+        pointerEvents="none"
       >
         <Path
           d={pathData}
@@ -111,7 +149,12 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
       </Svg>
       
       {/* Кнопки табов */}
-      <View style={styles.tabBarContent}>
+      <View
+        style={[
+          styles.tabBarContent,
+          { paddingBottom: 0 + safeAreaBottom, paddingTop: navBarTopSpacing },
+        ]}
+      >
         {/* Левая группа: первые 2 иконки - 40% */}
         <View style={styles.leftGroup}>
           {state.routes.map((route, index) => {
@@ -161,19 +204,28 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
           const isFocused = state.index === state.routes.findIndex(r => r.name === route.name);
 
           const onPress = () => {
-            const event = navigation.emit({
-              type: 'tabPress',
-              target: route.key,
-              canPreventDefault: true,
-            });
+            try {
+              // Всегда навигируем на экран камеры, даже если он уже в фокусе
+              // Это важно для Android, чтобы камера перезапускалась
+              const event = navigation.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
 
-            if (!isFocused && !event.defaultPrevented) {
+              // На Android всегда навигируем, чтобы гарантировать открытие камеры
+              if (Platform.OS === 'android' || (!isFocused && !event.defaultPrevented)) {
+                navigation.navigate(route.name);
+              }
+            } catch (error) {
+              console.error('Error navigating to ScanFood:', error);
+              // Fallback: пытаемся навигировать напрямую
               navigation.navigate(route.name);
             }
           };
 
           return (
-            <View key={route.key} style={styles.centerButtonWrapper}>
+            <View key={route.key} style={styles.centerButtonWrapper} pointerEvents="box-none">
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityState={isFocused ? { selected: true } : {}}
@@ -181,6 +233,7 @@ const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => 
                 onPress={onPress}
                 style={[styles.centerButton, isFocused && styles.centerButtonActive]}
                 activeOpacity={0.8}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <ScanLine 
                   color="#FFFFFF" 
@@ -295,12 +348,12 @@ const MainTabNavigator = () => {
         }}
       />
       <Tab.Screen
-        name="Workouts"
-        component={WorkoutsMainScreen}
+        name="Leaders"
+        component={LeaderboardScreen}
         options={{
-          tabBarLabel: t('tabs.friends'),
+          tabBarLabel: t('tabs.leaders'),
           tabBarIcon: ({ focused, color, size }) => (
-            <UserPlus 
+            <Trophy 
               size={size || 22} 
               color={color || (focused ? COLORS.primary : '#9CA3AF')} 
               strokeWidth={focused ? 2.5 : 2}
@@ -337,6 +390,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 80,
+    backgroundColor: '#FFFFFF',
   },
   tabBarSvg: {
     position: 'absolute',
@@ -398,6 +452,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 10,
     marginTop: -20,
+    ...Platform.select({
+      android: {
+        elevation: 15,
+      },
+    }),
   },
   centerButton: {
     width: 64,
@@ -413,7 +472,13 @@ const styles = StyleSheet.create({
     },
     shadowOpacity: 0.4,
     shadowRadius: 12,
-    elevation: 12,
+    elevation: 15,
+    ...Platform.select({
+      android: {
+        elevation: 15,
+        overflow: 'visible', // Важно для Android, чтобы кнопка была кликабельна
+      },
+    }),
   },
   centerButtonActive: {
     backgroundColor: '#EB6C3E',

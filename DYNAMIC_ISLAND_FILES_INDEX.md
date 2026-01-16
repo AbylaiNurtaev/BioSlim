@@ -1,6 +1,11 @@
 # 📑 Dynamic Island - Индекс файлов
 
+Я хотел бы чтобы ты реализовал похожий дизайн как на скриншоте на странице лидеров у нас.
+
+
 ## 🗂️ Навигация по всем созданным файлам
+
+Так же давай сделаем подсказки для пользователей которые впервые в нашем приложении. 
 
 ### 📖 Документация (начните отсюда!)
 
@@ -16,7 +21,32 @@
 | [DYNAMIC_ISLAND_CHANGES.md](./DYNAMIC_ISLAND_CHANGES.md) | Список изменений | Что добавлено |
 | [DYNAMIC_ISLAND_FILES_INDEX.md](./DYNAMIC_ISLAND_FILES_INDEX.md) | Этот файл | Навигация |
 
+
+
 ---
+Тебе нужно будет раздел друзья перенести в профиль, чтобы там был переключатель как раньше, между профиль / друзья. А вместо вкладки друзья, будут лидеры, где будут пользователи с топами стрикта. 
+const getLeaderboard = async () => {
+  const token = await AsyncStorage.getItem('access_token');
+  
+  const response = await fetch('http://YOUR_IP:3000/auth/leaderboard', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  
+  const data = await response.json();
+  
+  if (data.success) {
+    console.log('Топ лидеров:', data.data.leaderboard);
+    console.log('Мое место:', data.data.currentUser?.rank);
+    console.log('Мой стрикт:', data.data.currentUser?.streak);
+  }
+};
+
+Твоя задача будет там указать пользователей, у которых стрикт в топе. А так же место текущего пользователя, в каком он месте. Если он в топе, то нужно выделить его в топ, если его нету в топе, то тогда поставить 16-м, так как у нас вообщем 15 мест. И указать его кол-во стрикта
+
+
 
 ### 💻 iOS - Основное приложение (BioSlim)
 

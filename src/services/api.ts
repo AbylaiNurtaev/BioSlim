@@ -66,10 +66,17 @@ interface RegisterData {
   dailyCarbs?: number;
   dailyFats?: number;
   dailyWaterMl?: number;
+  goalDays?: number;
+  goalStartDate?: string; // ISO format with time
+  goalEndDate?: string; // ISO format with time
 }
 
 interface LoginData {
   phone: string;
+  deviceToken?: string;
+  devicePlatform?: 'ios' | 'android' | 'web';
+  deviceLocale?: string;
+  deviceTimeZone?: string;
 }
 
 interface AuthResponse {
@@ -538,6 +545,15 @@ class ApiService {
       speed: userData.speed ? sanitizeString(userData.speed) : undefined,
       dietType: userData.dietType ? sanitizeString(userData.dietType) : undefined,
       weightFluctuation: userData.weightFluctuation ? sanitizeString(userData.weightFluctuation) : undefined,
+      goalDays: userData.goalDays ? sanitizeNumber(userData.goalDays, 30, 100) : undefined,
+      // ISO даты не нужно санитизировать через sanitizeString - они уже в безопасном формате
+      // Просто проверяем, что это валидная ISO строка
+      goalStartDate: userData.goalStartDate && typeof userData.goalStartDate === 'string' 
+        ? (userData.goalStartDate.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/) ? userData.goalStartDate : undefined)
+        : undefined,
+      goalEndDate: userData.goalEndDate && typeof userData.goalEndDate === 'string'
+        ? (userData.goalEndDate.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/) ? userData.goalEndDate : undefined)
+        : undefined,
     };
 
     // Базовая валидация обязательных полей
@@ -547,6 +563,14 @@ class ApiService {
         error: 'Телефон и имя обязательны для регистрации',
       };
     }
+
+    // Детальное логирование для отладки
+    console.log('🔴 API register - sanitizedData:', JSON.stringify(sanitizedData, null, 2));
+    console.log('🔴 API register - goalDays:', sanitizedData.goalDays);
+    console.log('🔴 API register - goalStartDate:', sanitizedData.goalStartDate);
+    console.log('🔴 API register - goalEndDate:', sanitizedData.goalEndDate);
+    console.log('🔴 API register - goalEndDate type:', typeof sanitizedData.goalEndDate);
+    console.log('🔴 API register - body to send:', JSON.stringify(sanitizedData));
 
     return this.request<AuthResponse>(
       API_ENDPOINTS.REGISTER,
@@ -575,11 +599,27 @@ class ApiService {
       };
     }
 
+    // Формируем тело запроса с данными устройства (если они переданы)
+    const requestBody: any = { phone: sanitizedPhone };
+    
+    if (credentials.deviceToken) {
+      requestBody.deviceToken = credentials.deviceToken;
+    }
+    if (credentials.devicePlatform) {
+      requestBody.devicePlatform = credentials.devicePlatform;
+    }
+    if (credentials.deviceLocale) {
+      requestBody.deviceLocale = credentials.deviceLocale;
+    }
+    if (credentials.deviceTimeZone) {
+      requestBody.deviceTimeZone = credentials.deviceTimeZone;
+    }
+
     return this.request<AuthResponse>(
       API_ENDPOINTS.LOGIN,
       {
       method: 'POST',
-        body: JSON.stringify({ phone: sanitizedPhone }),
+        body: JSON.stringify(requestBody),
       },
       {
         requiresAuth: false,
@@ -655,6 +695,33 @@ class ApiService {
   }
 
   /**
+   * Обновление настройки подсказок
+   */
+  async updateHintsEnabled(token: string, hintsEnabled: boolean): Promise<ApiResponse<{ message: string; user: any }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    return this.request<{ message: string; user: any }>(
+      API_ENDPOINTS.HINTS,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ hintsEnabled }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
    * Регистрация устройства для push-уведомлений
    */
   async registerDeviceAuthorization(
@@ -671,6 +738,42 @@ class ApiService {
   }
 
   /**
+   * Проверка наличия зарегистрированных устройств для уведомлений
+   */
+  async checkDevices(authToken: string): Promise<ApiResponse<{ hasDevices: boolean; deviceCount: number }>> {
+    return this.request(
+      API_ENDPOINTS.NOTIFICATIONS_CHECK_DEVICES,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
+   * Проверка конкретного устройства по токену
+   */
+  async checkDeviceByToken(authToken: string, deviceToken: string): Promise<ApiResponse<{ registered: boolean }>> {
+    return this.request(
+      API_ENDPOINTS.NOTIFICATIONS_CHECK_DEVICE_BY_TOKEN(deviceToken),
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
    * Завершение onboarding для пользователя, который уже получил токен при первом входе
    * Новый формат: принимает объект с idToken, isClerkToken, userId и onboardingData
    */
@@ -684,18 +787,34 @@ class ApiService {
     let userId: string | undefined;
     let dataToSanitize: RegisterData;
 
+    // КРИТИЧЕСКАЯ ПРОВЕРКА - что пришло в метод
+    console.log('🚨 API completeOnboarding - RAW payload type:', typeof payload);
+    console.log('🚨 API completeOnboarding - RAW payload:', JSON.stringify(payload, null, 2));
+    
     if (typeof payload === 'string') {
       // Старый формат: token, onboardingData
       idToken = payload;
       isClerkToken = true; // По умолчанию для обратной совместимости
       dataToSanitize = onboardingData || {};
+      console.log('⚠️ Using OLD format (string token)');
     } else {
       // Новый формат: объект с idToken, isClerkToken, userId, onboardingData
       idToken = payload.idToken;
       isClerkToken = payload.isClerkToken;
       userId = payload.userId;
       dataToSanitize = payload.onboardingData;
+      console.log('✅ Using NEW format (object)');
+      console.log('🚨 API completeOnboarding - payload.onboardingData type:', typeof payload.onboardingData);
+      console.log('🚨 API completeOnboarding - payload.onboardingData:', JSON.stringify(payload.onboardingData, null, 2));
     }
+
+    // Логирование ДО санитизации
+    console.log('🔵 API completeOnboarding - dataToSanitize (BEFORE sanitization):', JSON.stringify(dataToSanitize, null, 2));
+    console.log('🔵 API completeOnboarding - dataToSanitize type:', typeof dataToSanitize);
+    console.log('🔵 API completeOnboarding - dataToSanitize keys:', dataToSanitize ? Object.keys(dataToSanitize) : 'null/undefined');
+    console.log('🔵 API completeOnboarding - goalDays (BEFORE):', dataToSanitize?.goalDays);
+    console.log('🔵 API completeOnboarding - goalStartDate (BEFORE):', dataToSanitize?.goalStartDate);
+    console.log('🔵 API completeOnboarding - goalEndDate (BEFORE):', dataToSanitize?.goalEndDate);
 
     // Валидация и санитизация данных
     const sanitizedData: RegisterData = {
@@ -712,6 +831,21 @@ class ApiService {
       weightFluctuation: dataToSanitize.weightFluctuation ? sanitizeString(dataToSanitize.weightFluctuation) : undefined,
       useManualCalories: dataToSanitize.useManualCalories,
       manualDailyCalories: dataToSanitize.manualDailyCalories ? String(sanitizeNumber(dataToSanitize.manualDailyCalories, 500, 10000) || '') : undefined,
+      // Обрабатываем goalDays, goalStartDate и goalEndDate
+      // ВАЖНО: не используем тернарный оператор с undefined, чтобы поля не терялись
+      ...(dataToSanitize.goalDays !== undefined && dataToSanitize.goalDays !== null 
+        ? { goalDays: sanitizeNumber(dataToSanitize.goalDays, 30, 100) || undefined }
+        : {}),
+      // ISO даты не нужно санитизировать через sanitizeString - они уже в безопасном формате
+      // Просто проверяем, что это валидная ISO строка
+      ...(dataToSanitize.goalStartDate && typeof dataToSanitize.goalStartDate === 'string' && 
+          dataToSanitize.goalStartDate.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/)
+        ? { goalStartDate: dataToSanitize.goalStartDate }
+        : {}),
+      ...(dataToSanitize.goalEndDate && typeof dataToSanitize.goalEndDate === 'string' &&
+          dataToSanitize.goalEndDate.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/)
+        ? { goalEndDate: dataToSanitize.goalEndDate }
+        : {}),
     };
 
     // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
@@ -724,6 +858,14 @@ class ApiService {
         // Сохраняем manualDailyCalories только если useManualCalories = true
         return;
       }
+      // Удаляем goalStartDate и goalEndDate только если они undefined
+      // Если они есть (даже если были вычислены), сохраняем их
+      if (key === 'goalStartDate' || key === 'goalEndDate') {
+        if (!sanitizedData[key]) {
+          delete sanitizedData[key];
+        }
+        return;
+      }
       if (!sanitizedData[key] && sanitizedData[key] !== 0 && sanitizedData[key] !== false) {
         delete sanitizedData[key];
       }
@@ -733,6 +875,12 @@ class ApiService {
     if (!sanitizedData.useManualCalories && sanitizedData.manualDailyCalories) {
       delete sanitizedData.manualDailyCalories;
     }
+
+    // Детальное логирование для отладки
+    console.log('🔴 API completeOnboarding - sanitizedData:', JSON.stringify(sanitizedData, null, 2));
+    console.log('🔴 API completeOnboarding - goalDays:', sanitizedData.goalDays);
+    console.log('🔴 API completeOnboarding - goalStartDate:', sanitizedData.goalStartDate);
+    console.log('🔴 API completeOnboarding - goalEndDate:', sanitizedData.goalEndDate);
 
     if (!validateTokenFormat(idToken)) {
       return {
@@ -1226,6 +1374,43 @@ class ApiService {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ description: sanitizedDescription, language }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
+   * Транскрипция речи в текст
+   */
+  async transcribeSpeech(
+    token: string,
+    audioBase64: string,
+    language: Language = 'ru'
+  ): Promise<ApiResponse<{ text: string }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    if (!audioBase64 || audioBase64.length === 0) {
+      return {
+        success: false,
+        error: 'Аудио файл пустой',
+      };
+    }
+
+    return this.request<{ text: string }>(
+      API_ENDPOINTS.SPEECH_TRANSCRIBE,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ audio: audioBase64, language }),
       },
       {
         requiresAuth: true,
@@ -2058,6 +2243,31 @@ class ApiService {
   }
 
   /**
+   * Получить лидерборд по стрику
+   */
+  async getLeaderboard(token: string): Promise<ApiResponse<LeaderboardResponse>> {
+    const response = await this.request<{ success?: boolean; data?: LeaderboardResponse }>(
+      API_ENDPOINTS.LEADERBOARD,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!response.success) {
+      return response;
+    }
+
+    const payload: any = response.data;
+    return {
+      success: true,
+      data: payload?.data || payload,
+    };
+  }
+
+  /**
    * Логировать потребление воды
    */
   async logHydration(token: string, data: HydrationLogInput): Promise<ApiResponse<any>> {
@@ -2228,6 +2438,250 @@ class ApiService {
       }
     );
   }
+
+  /**
+   * Обновление даты достижения цели
+   */
+  async updateGoalDate(
+    token: string,
+    goalEndDate: string,
+    goalStartDate?: string
+  ): Promise<ApiResponse<{
+    success: boolean;
+    message: string;
+    user: {
+      goalDays: number;
+      goalStartDate: string;
+      goalEndDate: string;
+      daysRemaining: number;
+    };
+  }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация ISO формата даты
+    const isoDateRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/;
+    if (!goalEndDate || !isoDateRegex.test(goalEndDate)) {
+      return {
+        success: false,
+        error: 'Неверный формат даты. Ожидается ISO формат (YYYY-MM-DDTHH:mm:ss.sssZ)',
+      };
+    }
+
+    if (goalStartDate && !isoDateRegex.test(goalStartDate)) {
+      return {
+        success: false,
+        error: 'Неверный формат даты начала. Ожидается ISO формат (YYYY-MM-DDTHH:mm:ss.sssZ)',
+      };
+    }
+
+    const payload: { goalEndDate: string; goalStartDate?: string } = {
+      goalEndDate,
+    };
+
+    if (goalStartDate) {
+      payload.goalStartDate = goalStartDate;
+    }
+
+    return this.request<{
+      success: boolean;
+      message: string;
+      user: {
+        goalDays: number;
+        goalStartDate: string;
+        goalEndDate: string;
+        daysRemaining: number;
+      };
+    }>(
+      API_ENDPOINTS.GOAL_DATE,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
+   * Обновить дни до достижения цели
+   * Теперь отправляет goalEndDate (рекомендуется) вместо goalDays
+   */
+  async updateGoalDays(
+    token: string,
+    goalDays: number
+  ): Promise<ApiResponse<{
+    success: boolean;
+    message: string;
+    user: {
+      goalDays: number;
+      goalStartDate: string;
+      goalEndDate: string;
+      daysRemaining: number;
+    };
+  }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // ВАЛИДАЦИЯ: убеждаемся, что goalDays - это валидное число
+    const goalDaysNumber = typeof goalDays === 'number' ? goalDays : Number(goalDays);
+    if (isNaN(goalDaysNumber) || goalDaysNumber <= 0) {
+      console.error('❌ updateGoalDays: Invalid goalDays value:', goalDays, 'type:', typeof goalDays);
+      return {
+        success: false,
+        error: 'Количество дней должно быть положительным числом',
+      };
+    }
+
+    const sanitizedGoalDays = sanitizeNumber(goalDaysNumber, 30, 100);
+    if (!sanitizedGoalDays) {
+      console.error('❌ updateGoalDays: goalDays out of range:', goalDaysNumber, 'Expected 30-100');
+      return {
+        success: false,
+        error: 'Количество дней должно быть от 30 до 100',
+      };
+    }
+
+    // Убеждаемся, что sanitizedGoalDays - это число, а не строка
+    const finalGoalDays = typeof sanitizedGoalDays === 'number' ? sanitizedGoalDays : Number(sanitizedGoalDays);
+    if (isNaN(finalGoalDays)) {
+      console.error('❌ updateGoalDays: sanitizedGoalDays is not a number:', sanitizedGoalDays);
+      return {
+        success: false,
+        error: 'Ошибка валидации данных',
+      };
+    }
+
+    console.log('📤 updateGoalDays: Sending to backend:', {
+      goalDays: finalGoalDays,
+      type: typeof finalGoalDays,
+      isNumber: typeof finalGoalDays === 'number'
+    });
+
+    // Вычисляем goalStartDate и goalEndDate из goalDays
+    const now = new Date();
+    const goalStartDate = now.toISOString();
+    const endDate = new Date(now);
+    endDate.setDate(endDate.getDate() + finalGoalDays);
+    const goalEndDate = endDate.toISOString();
+
+    // Отправляем goalEndDate (рекомендуется) и goalStartDate
+    return this.request<{
+      success: boolean;
+      message: string;
+      user: {
+        goalDays: number;
+        goalStartDate: string;
+        goalEndDate: string;
+        daysRemaining: number;
+      };
+    }>(
+      API_ENDPOINTS.GOAL_DAYS,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ 
+          goalEndDate, // Отправляем goalEndDate (рекомендуется)
+          goalStartDate, // Также отправляем goalStartDate
+          // goalDays оставляем для обратной совместимости, но бэкенд будет использовать goalEndDate
+          // ВАЖНО: отправляем как число, а не строку
+          goalDays: finalGoalDays 
+        }),
+      },
+      {
+        requiresAuth: true,
+        isCritical: false,
+      }
+    );
+  }
+
+  /**
+   * Установить/обновить timezone пользователя
+   */
+  async updateTimezone(
+    token: string,
+    timezone: string
+  ): Promise<ApiResponse<{ message?: string; user?: any }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация timezone (должна быть строка, например "Europe/Moscow")
+    if (!timezone || typeof timezone !== 'string' || timezone.trim().length === 0) {
+      return {
+        success: false,
+        error: 'Timezone обязателен',
+      };
+    }
+
+    return this.request<{ message?: string; user?: any }>(
+      API_ENDPOINTS.TIMEZONE,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ timezone: timezone.trim() }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
+
+  /**
+   * Подтвердить показ попапа о пропущенном плане
+   */
+  async acknowledgeMissedPlan(
+    token: string,
+    dateKey: string
+  ): Promise<ApiResponse<{ message?: string }>> {
+    if (!validateTokenFormat(token)) {
+      return {
+        success: false,
+        error: 'Неверный формат токена',
+      };
+    }
+
+    // Валидация dateKey (должен быть строкой формата YYYY-MM-DD)
+    if (!dateKey || typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      return {
+        success: false,
+        error: 'Неверный формат dateKey (ожидается YYYY-MM-DD)',
+      };
+    }
+
+    return this.request<{ message?: string }>(
+      API_ENDPOINTS.MISSED_PLAN_ACK,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dateKey }),
+      },
+      {
+        requiresAuth: true,
+      }
+    );
+  }
 }
 
 // Типы для анализа еды
@@ -2394,6 +2848,25 @@ export interface ReferralLinkResponse {
   url?: string;
 }
 
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  picture?: string;
+  streak: number;
+}
+
+export interface LeaderboardResponse {
+  leaderboard: LeaderboardEntry[];
+  currentUser?: {
+    rank: number | null; // null если стрик меньше 1 дня
+    userId: string;
+    name: string;
+    picture?: string;
+    streak: number;
+  };
+}
+
 export interface WorkoutProgress {
   completed: number;
   total: number;
@@ -2488,6 +2961,8 @@ export type {
   FriendData,
   FriendPlanProgress,
   ReferralLinkResponse,
+  LeaderboardEntry,
+  LeaderboardResponse,
   WorkoutProgress,
   HydrationLogInput,
   HydrationDailyResponse,

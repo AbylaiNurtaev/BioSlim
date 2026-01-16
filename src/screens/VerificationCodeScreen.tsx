@@ -316,6 +316,25 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
               // Пользователь уже прошел опрос - сразу регистрируем с этими данными
               console.log('✅ Onboarding already completed → registering immediately with phone');
               
+              // Вычисляем goalStartDate и goalEndDate из goalDays, если goalDays есть
+              let goalStartDate = userData.goalStartDate;
+              let goalEndDate = userData.goalEndDate;
+              
+              if (!goalEndDate && userData.goalDays) {
+                const now = new Date();
+                // goalStartDate - текущее время
+                if (!goalStartDate) {
+                  goalStartDate = now.toISOString();
+                }
+                // goalEndDate - текущее время + goalDays дней
+                const endDate = new Date(now);
+                endDate.setDate(endDate.getDate() + userData.goalDays);
+                goalEndDate = endDate.toISOString(); // ISO формат с временем
+              } else if (goalEndDate && !goalStartDate) {
+                // Если есть goalEndDate, но нет goalStartDate, устанавливаем текущее время
+                goalStartDate = new Date().toISOString();
+              }
+              
               // Подготавливаем данные опроса
               const onboardingData: any = {
                 phone: phoneForApi,
@@ -331,6 +350,9 @@ const VerificationCodeScreen = ({ navigation, route }: VerificationCodeScreenPro
                 weightFluctuation: userData.weightFluctuation,
                 useManualCalories: userData.useManualCalories || false,
                 manualDailyCalories: userData.manualDailyCalories || undefined,
+                goalDays: userData.goalDays || undefined, // Для обратной совместимости
+                goalStartDate: goalStartDate || undefined,
+                goalEndDate: goalEndDate || undefined,
               };
               
               // Удаляем пустые поля

@@ -12,7 +12,6 @@ const TargetWeightScreen = ({ navigation }) => {
   const { t, language } = useLanguage();
   const [targetWeight, setTargetWeight] = useState(userData.targetWeight);
   const [targetWeightLbs, setTargetWeightLbs] = useState('');
-  const [isFocused, setIsFocused] = useState(false);
   const [error, setError] = useState('');
   const insets = useSafeAreaInsets();
   const isVerySmall = isVerySmallScreen();
@@ -133,7 +132,11 @@ const TargetWeightScreen = ({ navigation }) => {
   }, [targetWeight, targetWeightLbs, validateTargetWeight, updateUserData, navigation, useImperial, t]);
 
   const currentValue = useImperial ? targetWeightLbs : targetWeight;
-  const showButton = isFocused || currentValue;
+  
+  // Кнопка активна если есть хотя бы какой-то ввод (даже если невалидный)
+  const hasInput = useMemo(() => {
+    return currentValue && currentValue.trim().length > 0;
+  }, [currentValue]);
   
   // Используем useMemo для вычисления isValid, чтобы избежать ре-рендеров
   const isValid = useMemo(() => {
@@ -160,7 +163,7 @@ const TargetWeightScreen = ({ navigation }) => {
         <ScrollView 
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
         >
           <View style={[styles.headerContainer, isVerySmall && styles.headerContainerSmall]}>
             <Text style={styles.title}>{getTitle()}</Text>
@@ -176,9 +179,7 @@ const TargetWeightScreen = ({ navigation }) => {
                 value={useImperial ? targetWeightLbs : targetWeight}
                 onChangeText={handleWeightChange}
                 keyboardType="numeric"
-                onFocus={() => setIsFocused(true)}
                 onBlur={() => {
-                  setIsFocused(false);
                   if (currentValue) {
                     const validation = validateTargetWeight(currentValue, useImperial);
                     setError(validation.error);
@@ -198,11 +199,10 @@ const TargetWeightScreen = ({ navigation }) => {
             <TouchableOpacity
               style={[
                 styles.button, 
-                (!isValid && !isFocused) && styles.buttonDisabled,
-                isFocused && styles.buttonFocused
+                !hasInput && styles.buttonDisabled
               ]}
               onPress={handleNext}
-              disabled={!isValid}
+              disabled={!hasInput}
             >
               <Text style={styles.buttonText}>{t('targetWeight.next')}</Text>
             </TouchableOpacity>
@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    opacity: 0.3,
+    opacity: 1,
   },
   buttonDisabled: {
     backgroundColor: COLORS.textLight,

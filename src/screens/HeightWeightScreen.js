@@ -42,6 +42,20 @@ const HeightWeightScreen = ({ navigation }) => {
     return arr;
   }, []);
 
+  const getSafeWheelIndex = (value, values) => {
+    if (!values.length) return 0;
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue)) return 0;
+    const exactIndex = values.indexOf(numericValue);
+    if (exactIndex !== -1) return exactIndex;
+    return values.reduce((closestIndex, currentValue, currentIndex) => {
+      const closestValue = values[closestIndex];
+      return Math.abs(currentValue - numericValue) < Math.abs(closestValue - numericValue)
+        ? currentIndex
+        : closestIndex;
+    }, 0);
+  };
+
   const clampToRange = (value, min, max, fallback) => {
     // В userData часто лежат пустые строки '', не считаем их значением
     if (value === '' || value === null || value === undefined) return fallback;
@@ -56,6 +70,7 @@ const HeightWeightScreen = ({ navigation }) => {
 
   const [heightCm, setHeightCm] = useState(initialHeight);
   const [weightKg, setWeightKg] = useState(initialWeight);
+  const [pickerKey, setPickerKey] = useState(0);
 
   // Для английского: рост в футах/дюймах, вес в фунтах
   // Для остальных: рост в см, вес в кг
@@ -128,6 +143,17 @@ const HeightWeightScreen = ({ navigation }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEnglish]);
 
+  // Force re-render of WheelPicker on Android when component mounts
+  useEffect(() => {
+    if (Platform.OS === 'android' && !isEnglish) {
+      // Small delay to ensure component is fully mounted, then force re-render
+      const timer = setTimeout(() => {
+        setPickerKey(prev => prev + 1);
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [isEnglish]);
+
   const handleNext = () => {
     let heightForAPI = height;
     let weightForAPI = weight;
@@ -160,7 +186,14 @@ const HeightWeightScreen = ({ navigation }) => {
     ? ['#FF6B35', '#F7931E'] // Оранжевый для мужчин
     : ['#EC4899', '#DB2777']; // Розовый для женщин
 
-  // Валидация для английского и других языков
+  // Кнопка активна если есть хотя бы какой-то ввод
+  // Для английского: проверяем наличие хотя бы одного значения
+  // Для метрической системы: всегда есть дефолтные значения (170/60), так что всегда true
+  const hasInput = isEnglish
+    ? ((heightFeet && heightFeet.trim().length > 0) || (heightInches && heightInches.trim().length > 0) || (weightLbs && weightLbs.trim().length > 0))
+    : true; // Для метрической системы всегда есть значения по умолчанию
+  
+  // Валидация для английского и других языков (для проверки корректности данных)
   const isValid = isEnglish
     ? (heightFeet && heightInches && parseFloat(heightFeet) > 0 && parseFloat(heightInches) >= 0 && parseFloat(heightInches) < 12 && weightLbs && parseFloat(weightLbs) > 0)
     : (heightCm > 0 && weightKg > 0);
@@ -179,7 +212,7 @@ const HeightWeightScreen = ({ navigation }) => {
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
+            keyboardShouldPersistTaps="always"
           >
             <View style={styles.headerContainer}>
               <Text style={styles.title}>{t('heightWeight.title')}</Text>
@@ -235,13 +268,13 @@ const HeightWeightScreen = ({ navigation }) => {
 
           <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
             <TouchableOpacity
-              style={[styles.button, !isValid && styles.buttonDisabled]}
+              style={[styles.button, !hasInput && styles.buttonDisabled]}
               onPress={handleNext}
-              disabled={!isValid}
+              disabled={!hasInput}
               activeOpacity={0.9}
             >
               <LinearGradient
-                colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+                colors={hasInput ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.buttonGradient}
@@ -278,7 +311,8 @@ const HeightWeightScreen = ({ navigation }) => {
                       </Picker>
                     ) : (
                       <WheelPicker
-                        selectedIndex={heightValues.indexOf(heightCm)}
+                        key={`height-${heightCm}-${pickerKey}`}
+                        selectedIndex={getSafeWheelIndex(heightCm, heightValues)}
                         options={heightValues.map(v => String(v))}
                         onChange={(index) => setHeightCm(heightValues[index])}
                         containerStyle={styles.wheelPickerContainer}
@@ -308,7 +342,8 @@ const HeightWeightScreen = ({ navigation }) => {
                       </Picker>
                     ) : (
                       <WheelPicker
-                        selectedIndex={weightValues.indexOf(weightKg)}
+                        key={`weight-${weightKg}-${pickerKey}`}
+                        selectedIndex={getSafeWheelIndex(weightKg, weightValues)}
                         options={weightValues.map(v => String(v))}
                         onChange={(index) => setWeightKg(weightValues[index])}
                         containerStyle={styles.wheelPickerContainer}
@@ -327,13 +362,13 @@ const HeightWeightScreen = ({ navigation }) => {
 
           <View style={[styles.buttonWrapper, isVerySmall && styles.buttonWrapperSmall]}>
             <TouchableOpacity
-              style={[styles.button, !isValid && styles.buttonDisabled]}
+              style={[styles.button, !hasInput && styles.buttonDisabled]}
               onPress={handleNext}
-              disabled={!isValid}
+              disabled={!hasInput}
               activeOpacity={0.9}
             >
               <LinearGradient
-                colors={isValid ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
+                colors={hasInput ? buttonGradientColors : ['#d1d5db', '#9ca3af']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.buttonGradient}
@@ -413,7 +448,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   wheelPickerIndicator: {
-    backgroundColor: 'rgba(249, 115, 22, 0.05)',
+    backgroundColor: 'rgba(45, 31, 22, 0.05)',
     borderTopWidth: 2,
     borderBottomWidth: 2,
     borderColor: 'rgba(17, 24, 39, 0.1)',

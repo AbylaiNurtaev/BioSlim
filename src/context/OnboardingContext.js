@@ -2,6 +2,7 @@ import React, { createContext, useState, useContext, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform, Alert } from 'react-native';
+import Constants from 'expo-constants';
 import { apiService } from '../services/api';
 import { areNotificationsSupported } from '../utils/notifications';
 import {
@@ -43,6 +44,10 @@ export const OnboardingProvider = ({ children }) => {
     weightFluctuation: '',
     useManualCalories: false,
     manualDailyCalories: '',
+    // Данные о цели
+    goalDays: undefined,
+    goalStartDate: undefined,
+    goalEndDate: undefined,
   });
 
   const [authToken, setAuthToken] = useState(null);
@@ -51,8 +56,26 @@ export const OnboardingProvider = ({ children }) => {
   const [googleAuthData, setGoogleAuthData] = useState(null); // Данные Google для регистрации после опроса
   const [isNewUserInOnboarding, setIsNewUserInOnboarding] = useState(false); // Флаг для новых пользователей в опросе
 
-  const updateUserData = (field, value) => {
-    setUserData(prev => ({ ...prev, [field]: value }));
+  const updateUserData = async (field, value) => {
+    setUserData(prev => {
+      const updated = { ...prev, [field]: value };
+      return updated;
+    });
+    
+    // Логируем обновление для отладки
+    if (field == 'goalDays' || field == 'goalStartDate' || field == 'goalEndDate') {
+      console.log(`🟢 updateUserData - ${field}:`, value);
+      // Сохраняем в AsyncStorage как запасной вариант
+      try {
+        await AsyncStorage.setItem(`userData_${field}`, JSON.stringify(value));
+        console.log(`✅ Saved ${field} to AsyncStorage:`, value);
+        // Проверяем, что сохранилось
+        const saved = await AsyncStorage.getItem(`userData_${field}`);
+        console.log(`✅ Verified ${field} in AsyncStorage:`, saved);
+      } catch (err) {
+        console.error(`❌ Failed to save ${field} to AsyncStorage:`, err);
+      }
+    }
   };
 
   const updateMultipleFields = (fields) => {
@@ -98,11 +121,25 @@ export const OnboardingProvider = ({ children }) => {
       }
 
       // Получаем push token (Expo)
+      // ВАЖНО: Для production нужно передать projectId
       let expoToken;
       try {
-        expoToken = (await Notifications.getExpoPushTokenAsync()).data;
+        const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+        const tokenOptions = projectId ? { projectId } : {};
+        expoToken = (await Notifications.getExpoPushTokenAsync(tokenOptions)).data;
+        
+        // Ключевой момент: логируем токен для отладки
+        console.log('✅ Expo push token получен успешно');
+        console.log('📱 Expo Push Token:', expoToken);
+        console.log('📋 Project ID:', projectId || 'default');
+        
+        // Для отладки также выводим полный токен (можно убрать в production)
+        if (__DEV__) {
+          console.log('🔍 Full token (DEV only):', expoToken);
+        }
       } catch (error) {
-        console.warn('Failed to get Expo push token:', error);
+        console.error('❌ Failed to get Expo push token:', error);
+        console.error('Error details:', JSON.stringify(error, null, 2));
         return;
       }
 
@@ -154,13 +191,12 @@ export const OnboardingProvider = ({ children }) => {
       const payload = {
         token: expoToken,
         platform,
-        // provider можно не указывать, поле опционально
+        // provider можно не указывать, поле опционально (по умолчанию: fcm)
         locale,
         timeZone,
         breakfastTime: '09:00',
         lunchTime: '13:00',
         dinnerTime: '19:00',
-        enableMealReminders: true, // Включаем напоминания о еде по умолчанию
       };
 
       console.log('📱 Registering device for notifications:', { 
@@ -239,6 +275,32 @@ export const OnboardingProvider = ({ children }) => {
         
         // Кэшируем профиль в AsyncStorage
         await AsyncStorage.setItem('user_profile', JSON.stringify(profile));
+        
+        // Автоматически обновляем timezone, если её нет
+        if (!profile.timezone) {
+          try {
+            let timeZone = 'UTC';
+            try {
+              const opts = Intl.DateTimeFormat().resolvedOptions();
+              if (opts.timeZone) timeZone = opts.timeZone;
+            } catch (e) {
+              console.log('Failed to resolve Intl timezone, using UTC', e);
+            }
+            
+            console.log('Updating user timezone to:', timeZone);
+            const timezoneResponse = await apiService.updateTimezone(tokenToUse, timeZone);
+            if (timezoneResponse.success && timezoneResponse.data?.user) {
+              // Обновляем профиль с новым timezone
+              const updatedProfile = { ...profile, timezone: timeZone };
+              setUserProfile(updatedProfile);
+              await AsyncStorage.setItem('user_profile', JSON.stringify(updatedProfile));
+              console.log('Timezone updated successfully');
+            }
+          } catch (timezoneError) {
+            console.warn('Failed to update timezone:', timezoneError);
+            // Не прерываем загрузку профиля из-за ошибки timezone
+          }
+        }
         
         setIsLoadingProfile(false);
         return { success: true, data: profile };
@@ -397,10 +459,13 @@ export const OnboardingProvider = ({ children }) => {
       // Используем переданные данные или данные из контекста
       const dataToUse = directData || userData;
       
-      console.log('registerUser called with data:', {
+      console.log('🔵 registerUser called with data:', {
         phone: dataToUse.phone,
         name: dataToUse.name,
-        source: directData ? 'direct' : 'context'
+        source: directData ? 'direct' : 'context',
+        goalDays: dataToUse.goalDays,
+        goalStartDate: dataToUse.goalStartDate,
+        goalEndDate: dataToUse.goalEndDate,
       });
 
       // Проверяем обязательные поля
@@ -414,6 +479,25 @@ export const OnboardingProvider = ({ children }) => {
           success: false, 
           error: `Не заполнены обязательные поля: ${missingFields.join(', ')}` 
         };
+      }
+
+      // Вычисляем goalStartDate и goalEndDate из goalDays, если goalDays есть
+      let goalStartDate = dataToUse.goalStartDate;
+      let goalEndDate = dataToUse.goalEndDate;
+      
+      if (!goalEndDate && dataToUse.goalDays) {
+        const now = new Date();
+        // goalStartDate - текущее время
+        if (!goalStartDate) {
+          goalStartDate = now.toISOString();
+        }
+        // goalEndDate - текущее время + goalDays дней
+        const endDate = new Date(now);
+        endDate.setDate(endDate.getDate() + dataToUse.goalDays);
+        goalEndDate = endDate.toISOString(); // ISO формат с временем
+      } else if (goalEndDate && !goalStartDate) {
+        // Если есть goalEndDate, но нет goalStartDate, устанавливаем текущее время
+        goalStartDate = new Date().toISOString();
       }
 
       // Подготавливаем данные для отправки
@@ -433,6 +517,9 @@ export const OnboardingProvider = ({ children }) => {
         weightFluctuation: dataToUse.weightFluctuation,
         useManualCalories: dataToUse.useManualCalories || false,
         manualDailyCalories: dataToUse.manualDailyCalories || undefined,
+        goalDays: dataToUse.goalDays || undefined, // Добавляем goalDays (для обратной совместимости)
+        goalStartDate: goalStartDate || undefined, // Добавляем goalStartDate
+        goalEndDate: goalEndDate || undefined, // Добавляем goalEndDate
         // Добавляем данные о питании если они есть
         ...(dataToUse.dailyCalories && {
           dailyCalories: dataToUse.dailyCalories,
@@ -453,6 +540,14 @@ export const OnboardingProvider = ({ children }) => {
           // Сохраняем manualDailyCalories только если useManualCalories = true
           return;
         }
+        // Удаляем goalStartDate и goalEndDate только если они undefined
+        // Если они есть (даже если были вычислены), сохраняем их
+        if (key === 'goalStartDate' || key === 'goalEndDate') {
+          if (!registrationData[key]) {
+            delete registrationData[key];
+          }
+          return;
+        }
         if (!registrationData[key] && registrationData[key] !== 0 && registrationData[key] !== false) {
           delete registrationData[key];
         }
@@ -463,7 +558,12 @@ export const OnboardingProvider = ({ children }) => {
         delete registrationData.manualDailyCalories;
       }
 
-      console.log('Sending registration data:', registrationData);
+      // Детальное логирование для отладки
+      console.log('📤 Sending registration data:', JSON.stringify(registrationData, null, 2));
+      console.log('📤 goalDays:', registrationData.goalDays);
+      console.log('📤 goalStartDate:', registrationData.goalStartDate);
+      console.log('📤 goalEndDate:', registrationData.goalEndDate);
+      console.log('📤 goalEndDate type:', typeof registrationData.goalEndDate);
 
       const response = await apiService.register(registrationData);
 
@@ -508,11 +608,197 @@ export const OnboardingProvider = ({ children }) => {
   };
 
   /**
+   * Проверка и регистрация устройства для уже авторизованных пользователей
+   * Вызывается на экранах приложения для пользователей, которые уже давно зашли
+   * Запрашивает разрешения если их нет (важно после переустановки приложения)
+   */
+  const checkAndRegisterDeviceIfNeeded = async () => {
+    // Проверяем поддержку уведомлений
+    if (!areNotificationsSupported()) {
+      return;
+    }
+
+    // Проверяем наличие токена
+    const tokenToUse = authToken;
+    if (!tokenToUse) {
+      return;
+    }
+
+    try {
+      // Проверяем разрешения
+      let finalStatus;
+      try {
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        finalStatus = existingStatus;
+
+        // ВАЖНО: Если разрешений нет, запрашиваем их
+        // Это критично после переустановки приложения, когда разрешения сбрасываются
+        if (existingStatus !== 'granted') {
+          console.log('📱 Notification permissions not granted, requesting...');
+          const { status } = await Notifications.requestPermissionsAsync();
+          finalStatus = status;
+        }
+      } catch (error) {
+        console.warn('Failed to check/request notification permissions:', error);
+        return;
+      }
+      
+      if (finalStatus !== 'granted') {
+        // Если разрешений все еще нет после запроса - не регистрируем
+        console.log('📱 Notification permissions not granted, skipping device registration');
+        return;
+      }
+
+      // Если разрешения есть - пытаемся получить токен и зарегистрировать
+      try {
+        const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+        const tokenOptions = projectId ? { projectId } : {};
+        const expoToken = (await Notifications.getExpoPushTokenAsync(tokenOptions)).data;
+        
+        if (!expoToken) {
+          return;
+        }
+
+        // Платформа
+        const platform = Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+
+        // Таймзона
+        let timeZone = 'UTC';
+        try {
+          const opts = Intl.DateTimeFormat().resolvedOptions();
+          if (opts.timeZone) timeZone = opts.timeZone;
+        } catch (e) {
+          console.log('Failed to resolve Intl timezone, using defaults', e);
+        }
+
+        // Локаль
+        let appLanguage = userData?.language;
+        if (!appLanguage) {
+          try {
+            const savedLanguage = await AsyncStorage.getItem('app_language');
+            if (savedLanguage && (savedLanguage === 'ru' || savedLanguage === 'en' || savedLanguage === 'kz')) {
+              appLanguage = savedLanguage;
+            }
+          } catch (error) {
+            console.warn('Failed to load saved language:', error);
+          }
+        }
+        appLanguage = appLanguage || 'ru';
+        
+        let locale = 'ru-RU';
+        if (appLanguage === 'en') {
+          locale = 'en-US';
+        } else if (appLanguage === 'kz') {
+          locale = 'kk-KZ';
+        }
+
+        const payload = {
+          token: expoToken,
+          platform,
+          locale,
+          timeZone,
+          breakfastTime: '09:00',
+          lunchTime: '13:00',
+          dinnerTime: '19:00',
+        };
+
+        // Регистрируем устройство (бэкенд обновит существующее или создаст новое)
+        const response = await apiService.registerDeviceAuthorization(tokenToUse, payload);
+        if (response.success) {
+          console.log('✅ Device checked and registered for push notifications');
+        } else {
+          console.log('ℹ️ Device registration check completed (may already be registered)');
+        }
+      } catch (error) {
+        // Не критично - просто логируем
+        console.log('Device registration check failed (non-critical):', error.message);
+      }
+    } catch (error) {
+      // Не критично - просто логируем
+      console.log('Device check failed (non-critical):', error.message);
+    }
+  };
+
+  /**
+   * Получение данных устройства для передачи при входе/регистрации
+   * Возвращает данные устройства (токен, платформа, локаль, таймзона)
+   */
+  const getDeviceData = async () => {
+    const deviceData = {
+      devicePlatform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    };
+
+    // Таймзона
+    try {
+      const opts = Intl.DateTimeFormat().resolvedOptions();
+      if (opts.timeZone) {
+        deviceData.deviceTimeZone = opts.timeZone;
+      }
+    } catch (e) {
+      console.log('Failed to resolve Intl timezone, using defaults', e);
+      deviceData.deviceTimeZone = 'UTC';
+    }
+
+    // Локаль: используем язык приложения
+    let appLanguage = userData?.language;
+    if (!appLanguage) {
+      try {
+        const savedLanguage = await AsyncStorage.getItem('app_language');
+        if (savedLanguage && (savedLanguage === 'ru' || savedLanguage === 'en' || savedLanguage === 'kz')) {
+          appLanguage = savedLanguage;
+        }
+      } catch (error) {
+        console.warn('Failed to load saved language:', error);
+      }
+    }
+    appLanguage = appLanguage || 'ru';
+    
+    // Конвертируем язык приложения в формат локали
+    if (appLanguage === 'en') {
+      deviceData.deviceLocale = 'en-US';
+    } else if (appLanguage === 'kz') {
+      deviceData.deviceLocale = 'kk-KZ';
+    } else {
+      deviceData.deviceLocale = 'ru-RU';
+    }
+
+    // Пытаемся получить токен уведомлений (опционально, если разрешения есть)
+    if (areNotificationsSupported()) {
+      try {
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        if (existingStatus === 'granted') {
+          try {
+            const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+            const tokenOptions = projectId ? { projectId } : {};
+            const expoToken = (await Notifications.getExpoPushTokenAsync(tokenOptions)).data;
+            if (expoToken) {
+              deviceData.deviceToken = expoToken;
+            }
+          } catch (error) {
+            console.log('Failed to get Expo push token (non-critical):', error);
+          }
+        }
+      } catch (error) {
+        console.log('Failed to check notification permissions (non-critical):', error);
+      }
+    }
+
+    return deviceData;
+  };
+
+  /**
    * Вход пользователя
    */
   const loginUser = async (phone) => {
     try {
-      const response = await apiService.login({ phone });
+      // Получаем данные устройства для автоматической регистрации
+      const deviceData = await getDeviceData();
+      
+      // Вход с данными устройства
+      const response = await apiService.login({ 
+        phone,
+        ...deviceData
+      });
 
       if (response.success && response.data) {
         // Сохраняем токен и данные пользователя
@@ -521,7 +807,8 @@ export const OnboardingProvider = ({ children }) => {
         // Загружаем полный профиль с сервера
         await loadUserProfile(response.data.access_token);
 
-        // Регистрируем устройство для уведомлений
+        // Дополнительно регистрируем устройство для уведомлений (на случай, если токен не был передан при входе)
+        // Это обеспечит регистрацию даже если разрешения были получены после входа
         await registerDeviceNotifications(null, response.data.access_token);
         
         // Обновляем данные пользователя
@@ -632,9 +919,23 @@ export const OnboardingProvider = ({ children }) => {
         return newData;
       });
       
-      // Устанавливаем флаг, что новый пользователь проходит опрос
-      // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
-      setIsNewUserInOnboarding(true);
+      // Проверяем AsyncStorage - если там есть данные онбординга, не устанавливаем флаг
+      try {
+        const hasOnboardingData = await AsyncStorage.getItem('userData_name') || 
+                                   await AsyncStorage.getItem('userData_goal') ||
+                                   await AsyncStorage.getItem('userData_height');
+        if (!hasOnboardingData) {
+          // Устанавливаем флаг, что новый пользователь проходит опрос
+          // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
+          setIsNewUserInOnboarding(true);
+        } else {
+          console.log('✅ Onboarding data found in AsyncStorage, skipping onboarding screen');
+        }
+      } catch (error) {
+        console.error('Error checking AsyncStorage:', error);
+        // В случае ошибки устанавливаем флаг для безопасности
+        setIsNewUserInOnboarding(true);
+      }
       
       // Обновляем данные пользователя из Google
       updateMultipleFields({
@@ -691,9 +992,23 @@ export const OnboardingProvider = ({ children }) => {
         return newData;
       });
       
-      // Устанавливаем флаг, что новый пользователь проходит опрос
-      // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
-      setIsNewUserInOnboarding(true);
+      // Проверяем AsyncStorage - если там есть данные онбординга, не устанавливаем флаг
+      try {
+        const hasOnboardingData = await AsyncStorage.getItem('userData_name') || 
+                                   await AsyncStorage.getItem('userData_goal') ||
+                                   await AsyncStorage.getItem('userData_height');
+        if (!hasOnboardingData) {
+          // Устанавливаем флаг, что новый пользователь проходит опрос
+          // Это нужно, чтобы приложение оставалось в OnboardingStack даже если isSignedIn = true
+          setIsNewUserInOnboarding(true);
+        } else {
+          console.log('✅ Onboarding data found in AsyncStorage, skipping onboarding screen');
+        }
+      } catch (error) {
+        console.error('Error checking AsyncStorage:', error);
+        // В случае ошибки устанавливаем флаг для безопасности
+        setIsNewUserInOnboarding(true);
+      }
       
       // Обновляем данные пользователя из Apple
       updateMultipleFields({
@@ -946,8 +1261,90 @@ export const OnboardingProvider = ({ children }) => {
 
     try {
       console.log('📝 Completing onboarding with saved token...');
+      console.log('🔵 registerWithGoogle - userData.goalDays:', userData.goalDays);
+      console.log('🔵 registerWithGoogle - userData.goalStartDate:', userData.goalStartDate);
+      console.log('🔵 registerWithGoogle - userData.goalEndDate:', userData.goalEndDate);
+      console.log('🔵 registerWithGoogle - full userData:', JSON.stringify(userData, null, 2));
+      
+      // ПРИОРИТЕТ 1: Пытаемся загрузить из AsyncStorage, если нет в userData
+      let goalDaysValue = userData.goalDays;
+      let goalStartDate = userData.goalStartDate;
+      let goalEndDate = userData.goalEndDate;
+      
+      console.log('🔍 Checking AsyncStorage for goal data...');
+      
+      // Всегда проверяем AsyncStorage, даже если есть в userData (на случай если userData потерялся)
+      try {
+        const savedGoalDays = await AsyncStorage.getItem('userData_goalDays');
+        const savedGoalStartDate = await AsyncStorage.getItem('userData_goalStartDate');
+        const savedGoalEndDate = await AsyncStorage.getItem('userData_goalEndDate');
+        
+        console.log('🔍 AsyncStorage values:', {
+          goalDays: savedGoalDays,
+          goalStartDate: savedGoalStartDate,
+          goalEndDate: savedGoalEndDate
+        });
+        
+        if (savedGoalDays && !goalDaysValue) {
+          goalDaysValue = JSON.parse(savedGoalDays);
+          console.log('📦 Loaded goalDays from AsyncStorage:', goalDaysValue);
+        } else if (savedGoalDays) {
+          // Если есть в обоих местах, используем из AsyncStorage как приоритет
+          goalDaysValue = JSON.parse(savedGoalDays);
+          console.log('📦 Using goalDays from AsyncStorage (override userData):', goalDaysValue);
+        }
+        
+        if (savedGoalStartDate && !goalStartDate) {
+          goalStartDate = JSON.parse(savedGoalStartDate);
+          console.log('📦 Loaded goalStartDate from AsyncStorage:', goalStartDate);
+        } else if (savedGoalStartDate) {
+          goalStartDate = JSON.parse(savedGoalStartDate);
+          console.log('📦 Using goalStartDate from AsyncStorage (override userData):', goalStartDate);
+        }
+        
+        if (savedGoalEndDate && !goalEndDate) {
+          goalEndDate = JSON.parse(savedGoalEndDate);
+          console.log('📦 Loaded goalEndDate from AsyncStorage:', goalEndDate);
+        } else if (savedGoalEndDate) {
+          goalEndDate = JSON.parse(savedGoalEndDate);
+          console.log('📦 Using goalEndDate from AsyncStorage (override userData):', goalEndDate);
+        }
+      } catch (err) {
+        console.error('❌ Failed to load from AsyncStorage:', err);
+      }
+      
+      console.log('🔵 registerWithGoogle - BEFORE calculation:', {
+        goalDays: goalDaysValue,
+        goalStartDate,
+        goalEndDate
+      });
+      
+      // Если есть goalDays, но нет дат - вычисляем их
+      if (goalDaysValue && (!goalEndDate || !goalStartDate)) {
+        const now = new Date();
+        // goalStartDate - текущее время (если его нет)
+        if (!goalStartDate) {
+          goalStartDate = now.toISOString();
+        }
+        // goalEndDate - текущее время + goalDays дней (если его нет)
+        if (!goalEndDate) {
+          const endDate = new Date(now);
+          endDate.setDate(endDate.getDate() + goalDaysValue);
+          goalEndDate = endDate.toISOString(); // ISO формат с временем
+        }
+      } else if (goalEndDate && !goalStartDate) {
+        // Если есть goalEndDate, но нет goalStartDate, устанавливаем текущее время
+        goalStartDate = new Date().toISOString();
+      }
+      
+      console.log('🔵 registerWithGoogle - AFTER calculation:', {
+        goalDays: goalDaysValue,
+        goalStartDate,
+        goalEndDate
+      });
       
       // Подготавливаем данные опроса
+      // ВАЖНО: принудительно добавляем goalDays, goalStartDate, goalEndDate если они есть
       const onboardingData = {
         name: userData.name,
         gender: userData.gender,
@@ -962,17 +1359,68 @@ export const OnboardingProvider = ({ children }) => {
         age: userData.age,
         useManualCalories: userData.useManualCalories || false,
         manualDailyCalories: userData.manualDailyCalories || undefined,
-        // Добавляем данные о питании если они есть
-        ...(nutrition && {
-          dailyCalories: nutrition.dailyCalories,
-          dailyProteins: nutrition.dailyProteins,
-          dailyCarbs: nutrition.dailyCarbs,
-          dailyFats: nutrition.dailyFats,
-          dailyWaterMl: nutrition.dailyWaterMl,
-        }),
       };
+      
+      // ПРИНУДИТЕЛЬНО добавляем goalDays, goalStartDate, goalEndDate если они есть
+      console.log('🔍 BEFORE adding goal data to onboardingData:', {
+        goalDaysValue,
+        goalStartDate,
+        goalEndDate,
+        hasGoalDays: goalDaysValue !== undefined && goalDaysValue !== null,
+        hasGoalStartDate: !!goalStartDate,
+        hasGoalEndDate: !!goalEndDate
+      });
+      
+      if (goalDaysValue !== undefined && goalDaysValue !== null) {
+        onboardingData.goalDays = goalDaysValue;
+        console.log('✅ FORCED goalDays into onboardingData:', goalDaysValue);
+      } else {
+        console.warn('⚠️ goalDaysValue is undefined or null, NOT adding to onboardingData');
+      }
+      
+      if (goalStartDate) {
+        onboardingData.goalStartDate = goalStartDate;
+        console.log('✅ FORCED goalStartDate into onboardingData:', goalStartDate);
+      } else {
+        console.warn('⚠️ goalStartDate is empty, NOT adding to onboardingData');
+      }
+      
+      if (goalEndDate) {
+        onboardingData.goalEndDate = goalEndDate;
+        console.log('✅ FORCED goalEndDate into onboardingData:', goalEndDate);
+      } else {
+        console.warn('⚠️ goalEndDate is empty, NOT adding to onboardingData');
+      }
+      
+      // ФИНАЛЬНАЯ ПРОВЕРКА - что данные действительно в объекте
+      console.log('🔍 FINAL onboardingData check:', {
+        hasGoalDays: 'goalDays' in onboardingData,
+        hasGoalStartDate: 'goalStartDate' in onboardingData,
+        hasGoalEndDate: 'goalEndDate' in onboardingData,
+        goalDays: onboardingData.goalDays,
+        goalStartDate: onboardingData.goalStartDate,
+        goalEndDate: onboardingData.goalEndDate
+      });
+      
+      // Добавляем данные о питании если они есть
+      if (nutrition) {
+        onboardingData.dailyCalories = nutrition.dailyCalories;
+        onboardingData.dailyProteins = nutrition.dailyProteins;
+        onboardingData.dailyCarbs = nutrition.dailyCarbs;
+        onboardingData.dailyFats = nutrition.dailyFats;
+        onboardingData.dailyWaterMl = nutrition.dailyWaterMl;
+      }
 
       // Удаляем пустые поля (но сохраняем useManualCalories даже если false)
+      // ВАЖНО: НЕ удаляем goalDays, goalStartDate, goalEndDate - они критически важны!
+      const keysBeforeDelete = Object.keys(onboardingData);
+      console.log('🔍 BEFORE delete loop - onboardingData keys:', keysBeforeDelete);
+      console.log('🔍 BEFORE delete loop - goal data:', {
+        goalDays: onboardingData.goalDays,
+        goalStartDate: onboardingData.goalStartDate,
+        goalEndDate: onboardingData.goalEndDate
+      });
+      
       Object.keys(onboardingData).forEach(key => {
         if (key === 'useManualCalories') {
           // Сохраняем useManualCalories всегда
@@ -982,15 +1430,34 @@ export const OnboardingProvider = ({ children }) => {
           // Сохраняем manualDailyCalories только если useManualCalories = true
           return;
         }
+        // КРИТИЧЕСКИ ВАЖНО: НЕ удаляем goalDays, goalStartDate и goalEndDate НИКОГДА!
+        if (key === 'goalDays' || key === 'goalStartDate' || key === 'goalEndDate') {
+          console.log(`🛡️ PROTECTED ${key} from deletion:`, onboardingData[key]);
+          return; // НЕ удаляем эти поля!
+        }
         if (!onboardingData[key] && onboardingData[key] !== 0 && onboardingData[key] !== false) {
           delete onboardingData[key];
         }
+      });
+      
+      const keysAfterDelete = Object.keys(onboardingData);
+      console.log('🔍 AFTER delete loop - onboardingData keys:', keysAfterDelete);
+      console.log('🔍 AFTER delete loop - goal data:', {
+        goalDays: onboardingData.goalDays,
+        goalStartDate: onboardingData.goalStartDate,
+        goalEndDate: onboardingData.goalEndDate
       });
       
       // Если useManualCalories = false, удаляем manualDailyCalories
       if (!onboardingData.useManualCalories && onboardingData.manualDailyCalories) {
         delete onboardingData.manualDailyCalories;
       }
+
+      // Детальное логирование для отладки
+      console.log('📤 Google registration - onboardingData:', JSON.stringify(onboardingData, null, 2));
+      console.log('📤 Google registration - goalDays:', onboardingData.goalDays);
+      console.log('📤 Google registration - goalStartDate:', onboardingData.goalStartDate);
+      console.log('📤 Google registration - goalEndDate:', onboardingData.goalEndDate);
 
       // Используем сохраненный idToken (onboardingToken) для завершения onboarding
       const idToken = googleAuthData.onboardingToken || googleAuthData.accessToken;
@@ -1002,6 +1469,18 @@ export const OnboardingProvider = ({ children }) => {
           userId: googleAuthData.userId,
           provider: googleAuthData.provider,
           email: googleAuthData.email,
+        });
+        
+        // КРИТИЧЕСКАЯ ПРОВЕРКА перед созданием payload
+        console.log('🚨 CRITICAL CHECK - onboardingData before payload creation:', {
+          hasGoalDays: 'goalDays' in onboardingData,
+          hasGoalStartDate: 'goalStartDate' in onboardingData,
+          hasGoalEndDate: 'goalEndDate' in onboardingData,
+          goalDays: onboardingData.goalDays,
+          goalStartDate: onboardingData.goalStartDate,
+          goalEndDate: onboardingData.goalEndDate,
+          allKeys: Object.keys(onboardingData),
+          fullData: JSON.stringify(onboardingData, null, 2)
         });
         
         // Используем новый эндпоинт для завершения onboarding с правильным форматом
@@ -1028,8 +1507,24 @@ export const OnboardingProvider = ({ children }) => {
           };
         }
         
+        // КРИТИЧЕСКАЯ ПРОВЕРКА после создания payload
+        console.log('🚨 CRITICAL CHECK - payload.onboardingData:', {
+          hasGoalDays: 'goalDays' in payload.onboardingData,
+          hasGoalStartDate: 'goalStartDate' in payload.onboardingData,
+          hasGoalEndDate: 'goalEndDate' in payload.onboardingData,
+          goalDays: payload.onboardingData.goalDays,
+          goalStartDate: payload.onboardingData.goalStartDate,
+          goalEndDate: payload.onboardingData.goalEndDate,
+          allKeys: Object.keys(payload.onboardingData),
+          fullPayload: JSON.stringify(payload, null, 2)
+        });
+        
         console.log('📝 Sending complete-onboarding request:', {
           hasIdToken: !!payload.idToken,
+          onboardingDataKeys: Object.keys(payload.onboardingData),
+          goalDays: payload.onboardingData.goalDays,
+          goalStartDate: payload.onboardingData.goalStartDate,
+          goalEndDate: payload.onboardingData.goalEndDate,
           isClerkToken: payload.isClerkToken,
           hasUserId: !!payload.userId,
           userId: payload.userId,
@@ -1187,6 +1682,7 @@ export const OnboardingProvider = ({ children }) => {
         age: userData.age,
         useManualCalories: userData.useManualCalories || false,
         manualDailyCalories: userData.manualDailyCalories || undefined,
+        goalDays: userData.goalDays || undefined, // Добавляем goalDays
         // Добавляем данные о питании если они есть
         ...(nutrition && {
           dailyCalories: nutrition.dailyCalories,
@@ -1397,6 +1893,7 @@ export const OnboardingProvider = ({ children }) => {
       updateUserProfile,
       deleteAccount,
       registerDeviceNotifications,
+      checkAndRegisterDeviceIfNeeded,
     }}>
       {children}
     </OnboardingContext.Provider>

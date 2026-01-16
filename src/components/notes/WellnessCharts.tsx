@@ -243,7 +243,7 @@ const WellnessCharts: React.FC<WellnessChartsProps> = ({ authToken, refreshTrigg
             activeOpacity={0.7}
           >
             <Text style={[styles.periodButtonText, period === 'week' && styles.periodButtonTextActive]}>
-              7 {t('notes.days') || 'дн'}
+              7 {t('notes.daysShort') || 'дн'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -252,7 +252,7 @@ const WellnessCharts: React.FC<WellnessChartsProps> = ({ authToken, refreshTrigg
             activeOpacity={0.7}
           >
             <Text style={[styles.periodButtonText, period === 'month' && styles.periodButtonTextActive]}>
-              30 {t('notes.days') || 'дн'}
+              30 {t('notes.daysShort') || 'дн'}
             </Text>
           </TouchableOpacity>
         </View>

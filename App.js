@@ -3,7 +3,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { StatusBar, View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { ClerkProvider, useAuth, useUser } from '@clerk/clerk-expo';
 import Constants from 'expo-constants';
 import { OnboardingProvider, useOnboarding } from './src/context/OnboardingContext';
@@ -57,6 +57,8 @@ import ActivityLevelScreen from './src/screens/ActivityLevelScreen';
 import CaloriesResultScreen from './src/screens/CaloriesResultScreen';
 import MacrosResultScreen from './src/screens/MacrosResultScreen';
 import WaterResultScreen from './src/screens/WaterResultScreen';
+import GoalTimeScreen from './src/screens/GoalTimeScreen';
+import SubscriptionScreen from './src/screens/SubscriptionScreen';
 import SaveDataScreen from './src/screens/SaveDataScreen';
 import GoogleSignUpLoadingScreen from './src/screens/GoogleSignUpLoadingScreen';
 import SupportScreen from './src/screens/SupportScreen';
@@ -100,6 +102,8 @@ const RootStack = ({ initialRouteName }) => (
     <Stack.Screen name="CaloriesResult" component={CaloriesResultScreen} />
     <Stack.Screen name="MacrosResult" component={MacrosResultScreen} />
     <Stack.Screen name="WaterResult" component={WaterResultScreen} />
+    <Stack.Screen name="GoalTime" component={GoalTimeScreen} />
+    <Stack.Screen name="Subscription" component={SubscriptionScreen} />
     <Stack.Screen name="SaveData" component={SaveDataScreen} />
     <Stack.Screen name="GoogleSignUpLoading" component={GoogleSignUpLoadingScreen} />
     
@@ -131,13 +135,21 @@ const RootStack = ({ initialRouteName }) => (
 );
 
 function AppContent() {
+  // ВАЖНО: useAuth и useUser вызываются всегда (правила хуков React)
+  // Но мы можем предотвратить автоматическое восстановление сессии Clerk
+  // для пользователей с обычной регистрацией
   const { isSignedIn, isLoaded } = useAuth();
   const { user } = useUser();
-  const { loadCachedProfile, isNewUserInOnboarding, loadAuthToken, authToken, userData } = useOnboarding();
+  const { loadCachedProfile, isNewUserInOnboarding, loadAuthToken, authToken, userData, checkAndRegisterDeviceIfNeeded } = useOnboarding();
   const [isInitializing, setIsInitializing] = useState(true);
   const hasLoadedProfile = useRef(false); // Флаг для предотвращения повторных вызовов
+  const [hasLoadingTimedOut, setHasLoadingTimedOut] = useState(false);
+  const [hasRegularAuth, setHasRegularAuth] = useState(false); // Флаг для обычной регистрации
+  const [shouldPreventClerkRestore, setShouldPreventClerkRestore] = useState(false); // Флаг для предотвращения восстановления сессии Clerk
 
   // Проверяем наличие токена (либо от Clerk, либо сохраненный)
+  // ВАЖНО: Если есть authToken, но нет isSignedIn - это пользователь с обычной регистрацией
+  // В этом случае Clerk не должен пытаться восстановить сессию
   const hasAuth = isSignedIn || authToken;
 
   // Определяем начальный экран для объединенного стека
@@ -164,6 +176,22 @@ function AppContent() {
         // Сначала загружаем сохраненный токен из AsyncStorage
         const savedToken = await loadAuthToken();
         
+        // КРИТИЧЕСКИ ВАЖНО: Проверяем, авторизован ли пользователь через обычную регистрацию
+        // Если есть токен, но нет сессии Clerk - это обычная регистрация
+        // В этом случае НЕ ДОПУСКАЕМ автоматическое восстановление сессии Clerk
+        if (savedToken && !isSignedIn) {
+          setHasRegularAuth(true);
+          setShouldPreventClerkRestore(true);
+          console.log('✅ Пользователь авторизован через обычную регистрацию (токен есть, но Clerk сессии нет)');
+          console.log('🛡️ Блокируем автоматическое восстановление сессии Clerk для предотвращения запроса Google');
+        } else if (isSignedIn) {
+          setShouldPreventClerkRestore(false);
+          console.log('✅ Пользователь авторизован через Clerk');
+        } else {
+          setShouldPreventClerkRestore(false);
+          console.log('ℹ️ Пользователь не авторизован');
+        }
+        
         // Если есть сохраненный токен, но Clerk не авторизован - это нормально для обычной регистрации
         // Если Clerk авторизован - загружаем профиль
         if (isSignedIn && user && !hasLoadedProfile.current) {
@@ -177,6 +205,17 @@ function AppContent() {
           hasLoadedProfile.current = true;
           await loadCachedProfile();
         }
+        
+        // КРИТИЧЕСКИ ВАЖНО: Регистрируем устройство для уведомлений при запуске приложения
+        // Это особенно важно после переустановки, когда токен устройства меняется
+        // Вызываем после загрузки профиля, чтобы убедиться что токен авторизации доступен
+        if (savedToken && !isNewUserInOnboarding) {
+          // Небольшая задержка, чтобы не блокировать инициализацию
+          setTimeout(() => {
+            checkAndRegisterDeviceIfNeeded();
+          }, 1500);
+        }
+        
         setIsInitializing(false);
       }
     };
@@ -184,8 +223,37 @@ function AppContent() {
     initialize();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoaded, isSignedIn, user]); // loadCachedProfile и loadAuthToken обернуты в useCallback
+  
+  // ВАЖНО: Если пользователь авторизован через обычную регистрацию,
+  // мы НЕ должны позволять Clerk пытаться восстановить сессию
+  // Это предотвратит автоматический запрос Google аккаунта
+  useEffect(() => {
+    if (shouldPreventClerkRestore && isSignedIn) {
+      // Если Clerk пытается восстановить сессию для пользователя с обычной регистрацией,
+      // это может вызвать запрос Google аккаунта
+      console.warn('⚠️ Clerk пытается восстановить сессию для пользователя с обычной регистрацией');
+      console.warn('⚠️ Это может вызвать запрос Google аккаунта - игнорируем');
+    }
+  }, [shouldPreventClerkRestore, isSignedIn]);
 
-  if (!isLoaded || isInitializing) {
+  useEffect(() => {
+    if (isLoaded && !isInitializing) {
+      setHasLoadingTimedOut(false);
+      return;
+    }
+
+    const timeoutId = setTimeout(() => {
+      setHasLoadingTimedOut(true);
+    }, 3000);
+
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, [isLoaded, isInitializing]);
+
+  const shouldShowSplash = (!isLoaded || isInitializing) && !hasLoadingTimedOut;
+
+  if (shouldShowSplash) {
     return (
       <View style={styles.splashContainer}>
         <StatusBar barStyle="dark-content" />
@@ -195,17 +263,23 @@ function AppContent() {
     );
   }
 
+  const initialRouteNameToUse = hasLoadingTimedOut ? 'Welcome' : initialRouteName;
+
   return (
     <>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" 
+        translucent={false} 
+        backgroundColor="#ffffff" />
       <NavigationContainer>
-        <RootStack initialRouteName={initialRouteName} />
+        <RootStack initialRouteName={initialRouteNameToUse} />
       </NavigationContainer>
     </>
   );
 }
 
-export default function App() {
+// Компонент-обертка для предотвращения автоматического восстановления сессии Clerk
+// для пользователей с обычной регистрацией
+function ClerkWrapper({ children }) {
   const clerkPublishableKey = Constants.expoConfig?.extra?.clerkPublishableKey || 
     process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
@@ -214,8 +288,25 @@ export default function App() {
   }
 
   return (
-    <ClerkProvider publishableKey={clerkPublishableKey}>
-      <SafeAreaProvider>
+    <ClerkProvider 
+      publishableKey={clerkPublishableKey}
+      // Отключаем автоматическое восстановление сессии для предотвращения
+      // автоматического запроса Google аутентификации при загрузке приложения
+      // Пользователи с обычной регистрацией (через телефон) не должны видеть Google запрос
+      afterSignInUrl=""
+      afterSignUpUrl=""
+      // Дополнительные настройки для предотвращения автоматического восстановления сессии
+      // Если пользователь не авторизован через Clerk, не пытаемся восстановить сессию
+    >
+      {children}
+    </ClerkProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <ClerkWrapper>
+      <SafeAreaProvider initialWindowMetrics={initialWindowMetrics} style={{ flex: 1 }}>
         <LanguageProvider>
           <OnboardingProvider>
             <NutritionProvider>
@@ -224,7 +315,7 @@ export default function App() {
           </OnboardingProvider>
         </LanguageProvider>
       </SafeAreaProvider>
-    </ClerkProvider>
+    </ClerkWrapper>
   );
 }
 

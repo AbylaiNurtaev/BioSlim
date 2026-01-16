@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Image, Linking, Alert, Modal, Dimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Platform, Image, Linking, Alert, Modal, Dimensions, RefreshControl } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Coffee, UtensilsCrossed, Apple, Moon, X } from 'lucide-react-native';
+import { Coffee, UtensilsCrossed, Apple, Moon, X, CircleQuestionMark } from 'lucide-react-native';
+import Rate from 'react-native-rate';
 import { COLORS } from '../constants/colors';
 import { useOnboarding } from '../context/OnboardingContext';
 import { apiService, MealType, NutritionEntry, WellnessLog } from '../services/api';
@@ -10,6 +12,8 @@ import { useNutrition } from '../context/NutritionContext';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { fetchHealthSummary, HealthSummary } from '../services/mobileHealth';
 import { useLanguage } from '../context/LanguageContext';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import GoalTimeScreen from './GoalTimeScreen';
 import {
   CalendarWeek,
   WaterCard,
@@ -20,10 +24,14 @@ import {
   TipsCard,
   CaloriesChart,
   WellnessCharts,
+  StreakCard,
 } from '../components/notes';
 import Fireworks from '../components/notes/Fireworks';
 import { DailyCaloriesData } from '../services/api';
 import { getDeviceHealthApp, getAllHealthApps } from '../utils/deviceHealth';
+import MissedPlanPopup from '../components/MissedPlanPopup';
+import { useHints } from '../hooks/useHints';
+import HintOverlay, { HintConfig } from '../components/HintOverlay';
 
 const areDailyCaloriesEqual = (a: DailyCaloriesData[], b: DailyCaloriesData[]) =>
   a.length === b.length &&
@@ -33,7 +41,7 @@ const areDailyCaloriesEqual = (a: DailyCaloriesData[], b: DailyCaloriesData[]) =
   });
 
 const NotesScreen = ({ navigation }: any) => {
-  const { authToken, userProfile, loadAuthToken } = useOnboarding();
+  const { authToken, userProfile, loadAuthToken, loadUserProfile, checkAndRegisterDeviceIfNeeded } = useOnboarding();
   const { getNutritionByDate, dailyNutrition, isLoadingDate, errorByDate } = useNutrition();
   const { t, language } = useLanguage();
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -58,10 +66,6 @@ const NotesScreen = ({ navigation }: any) => {
   const [tempSleepHours, setTempSleepHours] = useState(7);
   const [tempStressLevel, setTempStressLevel] = useState(3); // стресс 3
   const [showFireworks, setShowFireworks] = useState(false);
-  const waterAnimValue = useRef(new Animated.Value(0)).current;
-  const waveAnim = useRef(new Animated.Value(0)).current;
-  const [wavePhase, setWavePhase] = useState(0);
-  const waveIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const [wellnessData, setWellnessData] = useState<WellnessLog | null>(null);
   const [isLoadingWellness, setIsLoadingWellness] = useState(false);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
@@ -74,8 +78,195 @@ const NotesScreen = ({ navigation }: any) => {
   const [isLoadingCalories, setIsLoadingCalories] = useState(true);
   const [wellnessRefreshTrigger, setWellnessRefreshTrigger] = useState(0); // Триггер для обновления графиков
   const [showMealTypeModal, setShowMealTypeModal] = useState(false); // Модальное окно выбора типа еды
-
+  const [hasSeenGoalTime, setHasSeenGoalTime] = useState(false); // Флаг просмотра экрана goalDays
+  const [showGoalTimeModal, setShowGoalTimeModal] = useState(false); // Показывать ли модальное окно goalDays
+  const [refreshing, setRefreshing] = useState(false); // Состояние для pull-to-refresh
+  const [showMissedPlanPopup, setShowMissedPlanPopup] = useState(false); // Показывать ли попап о пропущенном плане
+  const [missedPlanDateKey, setMissedPlanDateKey] = useState<string | null>(null); // Дата пропущенного плана
+  const insets = useSafeAreaInsets();
   const dateKey = useMemo(() => formatDateForAPI(selectedDate), [selectedDate]);
+  
+  // Refs для подсказок
+  const scrollViewRef = useRef<ScrollView>(null);
+  const calendarRef = useRef<View>(null);
+  const waterCardRef = useRef<View>(null);
+  const sleepStressCardRef = useRef<View>(null);
+  const nutritionCardRef = useRef<View>(null);
+  const chartsRef = useRef<View>(null);
+  
+  // Функция для скролла к элементу
+  const scrollToElement = useCallback((ref: React.RefObject<View>, offset: number = 100) => {
+    if (ref.current && scrollViewRef.current) {
+      ref.current.measureLayout(
+        scrollViewRef.current as any,
+        (x, y) => {
+          scrollViewRef.current?.scrollTo({
+            y: Math.max(0, y - offset),
+            animated: true,
+          });
+        },
+        () => {
+          // Fallback если measureLayout не работает
+          setTimeout(() => {
+            ref.current?.measure((fx, fy, width, height, px, py) => {
+              scrollViewRef.current?.scrollTo({
+                y: Math.max(0, py - offset),
+                animated: true,
+              });
+            });
+          }, 100);
+        }
+      );
+    }
+  }, []);
+  
+  // Хук для управления подсказками
+  const {
+    hintsEnabled,
+    currentHint,
+    currentHintIndex,
+    totalHints,
+    showHint,
+    startHints,
+    nextHint,
+    skipHints,
+    closeHint,
+    isHintCompleted,
+  } = useHints();
+  
+  // Функция расчета времени достижения цели (копия из GoalTimeScreen)
+  const calculateGoalTime = useCallback((userProfileData: any) => {
+    const currentWeight = Number(userProfileData?.weight) || 70;
+    const targetWeight = Number(userProfileData?.targetWeight) || 70;
+    const height = Number(userProfileData?.height) || 170;
+    const goal = userProfileData?.goal || 'maintain';
+    const speed = userProfileData?.speed || 'moderate';
+
+    const heightInMeters = height / 100;
+    const bmi = currentWeight / (heightInMeters * heightInMeters);
+    const weightDiff = Math.abs(currentWeight - targetWeight);
+    let baseDays = 60;
+
+    if (goal === 'lose' || goal === 'похудение') {
+      if (bmi >= 30) {
+        baseDays = 40 + (weightDiff * 8);
+      } else if (bmi >= 25) {
+        baseDays = 50 + (weightDiff * 10);
+      } else {
+        baseDays = 60 + (weightDiff * 12);
+      }
+      if (speed === 'fast' || speed === 'быстро') {
+        baseDays *= 0.7;
+      } else if (speed === 'slow' || speed === 'медленно') {
+        baseDays *= 1.4;
+      }
+    } else if (goal === 'gain' || goal === 'набор массы') {
+      baseDays = 70 + (weightDiff * 15);
+      if (speed === 'fast' || speed === 'быстро') {
+        baseDays *= 0.8;
+      } else if (speed === 'slow' || speed === 'медленно') {
+        baseDays *= 1.5;
+      }
+    } else {
+      baseDays = 30 + (weightDiff * 5);
+    }
+
+    baseDays = Math.max(30, Math.min(100, baseDays));
+    
+    // УБИРАЕМ рандомизацию для стабильности значений
+    // Используем детерминированный расчет на основе данных пользователя
+    const deterministicOffset = ((currentWeight + height) % 7) - 3; // От -3 до +3
+    let finalDays = Math.round(baseDays + deterministicOffset);
+
+    if (finalDays % 10 === 0) {
+      // Если получилось круглое число, добавляем детерминированное смещение от 1 до 9
+      const offset = ((currentWeight + height) % 9) + 1;
+      finalDays += offset;
+    }
+
+    return Math.max(30, Math.min(100, finalDays));
+  }, []);
+  
+  // Вычисляем оставшиеся дни до цели с безопасной проверкой
+  const daysRemaining = useMemo(() => {
+    if (!userProfile) return null;
+    
+    // Проверяем наличие daysRemaining в профиле (если есть - используем его)
+    if (userProfile.daysRemaining !== undefined && userProfile.daysRemaining !== null) {
+      return Number(userProfile.daysRemaining);
+    }
+    
+    // Если есть goalDays, но нет daysRemaining, вычисляем из дат
+    if (userProfile.goalDays) {
+      const goalStartDate = userProfile.goalStartDate ? new Date(userProfile.goalStartDate) : new Date();
+      const goalEndDate = userProfile.goalEndDate ? new Date(userProfile.goalEndDate) : null;
+      
+      if (goalEndDate) {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        goalEndDate.setHours(0, 0, 0, 0);
+        const diffTime = goalEndDate.getTime() - today.getTime();
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        return Math.max(0, diffDays);
+      }
+      
+      // Если есть goalDays, но нет дат, возвращаем goalDays
+      return Number(userProfile.goalDays);
+    }
+    
+    // Если нет goalDays, но есть данные для расчета, вычисляем
+    if (userProfile.weight && userProfile.targetWeight && userProfile.height) {
+      return calculateGoalTime(userProfile);
+    }
+    
+    return null;
+  }, [userProfile, calculateGoalTime]);
+  
+  // Исправление для Android: отслеживаем инициализацию insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  // ВАЖНО: проверяем, что insets были обновлены хотя бы один раз
+  // Используем состояние для условного рендеринга, чтобы не нарушать правила хуков
+  const [isInsetsReady, setIsInsetsReady] = useState(Platform.OS !== 'android');
+  const prevInsets = useRef({ top: 0, bottom: 0 });
+  const fallbackTimerRef = useRef<NodeJS.Timeout | null>(null);
+  
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      // Проверяем, что insets были обновлены (изменились с начальных значений)
+      // Это означает, что SafeAreaProvider инициализировал insets
+      const hasChanged = insets.top !== prevInsets.current.top || insets.bottom !== prevInsets.current.bottom;
+      
+      if (hasChanged) {
+        prevInsets.current = { top: insets.top, bottom: insets.bottom };
+        // Очищаем fallback таймер, так как insets уже готовы
+        if (fallbackTimerRef.current) {
+          clearTimeout(fallbackTimerRef.current);
+          fallbackTimerRef.current = null;
+        }
+        // Даем небольшую задержку, чтобы убедиться, что layout пересчитан
+        const timer = setTimeout(() => {
+          setIsInsetsReady(true);
+        }, 50);
+        return () => clearTimeout(timer);
+      } else {
+        // Если insets не изменились, устанавливаем fallback таймер
+        // Это гарантирует, что экран загрузится даже если insets остались {0, 0}
+        if (!fallbackTimerRef.current && !isInsetsReady) {
+          fallbackTimerRef.current = setTimeout(() => {
+            setIsInsetsReady(true);
+            fallbackTimerRef.current = null;
+          }, 200);
+        }
+      }
+    }
+    
+    return () => {
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
+    };
+  }, [insets.top, insets.bottom, isInsetsReady]);
   
   // Проверяем, является ли выбранная дата прошлой (не сегодня)
   const isPastDate = useMemo(() => {
@@ -94,6 +285,95 @@ const NotesScreen = ({ navigation }: any) => {
       ? ['#EC4899', '#DB2777'] as [string, string] // Розовый градиент для женщин
       : ['#F97316', '#EA580C'] as [string, string]; // Оранжевый градиент для мужчин
   }, [userProfile?.gender]);
+
+  // Запуск подсказок при первом входе
+  useEffect(() => {
+    if (!hintsEnabled || !userProfile || showHint) {
+      return;
+    }
+
+    // Небольшая задержка, чтобы элементы успели отрендериться
+    const timer = setTimeout(() => {
+      const hints: HintConfig[] = [
+        {
+          id: 'notes_calendar',
+          targetRef: calendarRef,
+          title: String(t('hints.notesCalendar.title')),
+          description: String(t('hints.notesCalendar.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+          onNext: () => {
+            setTimeout(() => {
+              scrollToElement(waterCardRef, 150);
+            }, 300);
+            nextHint();
+          },
+        },
+        {
+          id: 'notes_water',
+          targetRef: waterCardRef,
+          title: String(t('hints.notesWater.title')),
+          description: String(t('hints.notesWater.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+          onNext: () => {
+            setTimeout(() => {
+              scrollToElement(sleepStressCardRef, 150);
+            }, 300);
+            nextHint();
+          },
+        },
+        {
+          id: 'notes_sleep_stress',
+          targetRef: sleepStressCardRef,
+          title: String(t('hints.notesSleepStress.title')),
+          description: String(t('hints.notesSleepStress.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+          onNext: () => {
+            setTimeout(() => {
+              scrollToElement(nutritionCardRef, 150);
+            }, 300);
+            nextHint();
+          },
+        },
+        {
+          id: 'notes_nutrition',
+          targetRef: nutritionCardRef,
+          title: String(t('hints.notesNutrition.title')),
+          description: String(t('hints.notesNutrition.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+          onNext: () => {
+            setTimeout(() => {
+              scrollToElement(chartsRef, 150);
+            }, 300);
+            nextHint();
+          },
+        },
+        {
+          id: 'notes_charts',
+          targetRef: chartsRef,
+          title: String(t('hints.notesCharts.title')),
+          description: String(t('hints.notesCharts.description')),
+          placement: 'bottom' as const,
+          offset: { x: 0, y: 10 },
+        },
+      ].filter((hint) => !isHintCompleted(hint.id));
+
+      if (hints.length > 0) {
+        // Скроллим к первому элементу
+        if (hints[0].targetRef) {
+          setTimeout(() => {
+            scrollToElement(hints[0].targetRef!, 100);
+          }, 500);
+        }
+        startHints(hints);
+      }
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [hintsEnabled, userProfile, showHint, startHints, isHintCompleted, t, scrollToElement, nextHint]);
 
   const getWeekDates = useMemo(() => {
     const today = new Date();
@@ -164,23 +444,29 @@ const NotesScreen = ({ navigation }: any) => {
 
     if (!isHealthPlatformSupported) {
       setHealthSummary(null);
-      setHealthError(t('notes.health.errors.platformNotAvailable').replace('{platform}', healthPlatformName));
+      setHealthError(String(t('notes.health.errors.platformNotAvailable')).replace('{platform}', healthPlatformName));
       setIsLoadingHealth(false);
       return;
     }
 
+    // Для iOS fetchHealthSummary сама запросит разрешения через initHealthKit
+    // Не нужно запрашивать разрешения дважды
+    console.log('🔄 Начинаем синхронизацию с Apple Health...');
+    
     const result = await fetchHealthSummary();
 
     if (result.success && result.data) {
+      console.log('✅ Данные Apple Health успешно получены:', result.data);
       setHealthSummary(result.data);
       setHealthError(null);
     } else {
+      console.warn('❌ Не удалось получить данные Apple Health:', result.error);
       setHealthSummary(null);
-      setHealthError(result.error || t('notes.health.errors.failedToGetData').replace('{platform}', healthPlatformName));
+      setHealthError(result.error || String(t('notes.health.errors.failedToGetData')).replace('{platform}', healthPlatformName));
     }
     
     setIsLoadingHealth(false);
-  }, [isHealthPlatformSupported, healthPlatformName]);
+  }, [isHealthPlatformSupported, healthPlatformName, t]);
 
   const connectHealthPlatform = useCallback(async () => {
     if (Platform.OS === 'ios') {
@@ -239,9 +525,10 @@ const NotesScreen = ({ navigation }: any) => {
     }
   }, [navigation, t]);
 
-  useEffect(() => {
-    syncAppleHealth();
-  }, [syncAppleHealth]);
+  // Временно закомментировано: Apple Health синхронизация
+  // useEffect(() => {
+  //   syncAppleHealth();
+  // }, [syncAppleHealth]);
 
   // Обновляем цель по воде из профиля, чтобы не использовать хардкод
   useEffect(() => {
@@ -296,13 +583,6 @@ const NotesScreen = ({ navigation }: any) => {
     loadHydrationForDate();
   }, [authToken, selectedDate]);
 
-  useEffect(() => {
-    return () => {
-      if (waveIntervalRef.current) {
-        clearInterval(waveIntervalRef.current);
-      }
-    };
-  }, []);
 
   const MEAL_CONFIG: Array<{ type: MealType; label: string; emoji: string }> = useMemo(
     () => [
@@ -358,6 +638,412 @@ const NotesScreen = ({ navigation }: any) => {
     };
     ensureAuthToken();
   }, []);
+
+  // Проверяем, нужно ли показать попап о пропущенном плане
+  // ВАЖНО: Проверяем попап ПЕРВЫМ, чтобы он показался сразу при загрузке страницы
+  useEffect(() => {
+    const checkMissedPlan = async () => {
+      if (!authToken || !userProfile) {
+        return;
+      }
+
+      try {
+        // Нормализуем dateKey из профиля
+        let normalizedDateKey: string | null = null;
+        if (userProfile.hasMissedPlanPopup === true && userProfile.missedPlanDateKey) {
+          const rawDateKey = userProfile.missedPlanDateKey;
+          
+          // Нормализуем dateKey: убираем пробелы и проверяем формат
+          let tempDateKey = String(rawDateKey).trim();
+          
+          // Если dateKey в формате ISO (с временем), извлекаем только дату
+          if (tempDateKey.includes('T')) {
+            tempDateKey = tempDateKey.split('T')[0];
+          }
+          
+          // Исправляем формат: дополняем день и месяц нулями, если нужно
+          const dateParts = tempDateKey.split('-');
+          if (dateParts.length === 3) {
+            const year = dateParts[0];
+            const month = dateParts[1].padStart(2, '0');
+            const day = dateParts[2].padStart(2, '0');
+            tempDateKey = `${year}-${month}-${day}`;
+          }
+          
+          // Проверяем финальный формат YYYY-MM-DD
+          const dateKeyRegex = /^\d{4}-\d{2}-\d{2}$/;
+          if (dateKeyRegex.test(tempDateKey)) {
+            normalizedDateKey = tempDateKey;
+          } else {
+            console.error('❌ Invalid dateKey format in profile:', {
+              original: rawDateKey,
+              normalized: tempDateKey,
+            });
+          }
+        }
+
+        // Проверяем, был ли уже показан попап для этого dateKey
+        if (normalizedDateKey && userProfile.id) {
+          const storageKey = `missed_plan_shown_${userProfile.id}_${normalizedDateKey}`;
+          const wasShown = await AsyncStorage.getItem(storageKey);
+          
+          if (wasShown === 'true') {
+            if (__DEV__) {
+              console.log('🔍 Missed plan popup already shown for this date:', normalizedDateKey);
+            }
+            return;
+          }
+
+          // Показываем попап и сохраняем флаг
+          if (__DEV__) {
+            console.log('📋 Showing missed plan popup for date:', normalizedDateKey);
+          }
+          setMissedPlanDateKey(normalizedDateKey);
+          setShowMissedPlanPopup(true);
+          // Сохраняем флаг, что попап был показан
+          await AsyncStorage.setItem(storageKey, 'true');
+        }
+      } catch (error) {
+        console.error('Error checking missed plan:', error);
+      }
+    };
+
+    if (authToken && userProfile) {
+      checkMissedPlan();
+    }
+  }, [authToken, userProfile]);
+
+  // Проверяем, видел ли пользователь экран goalDays (привязано к userId)
+  // ВАЖНО: Показываем экран ТОЛЬКО для старых пользователей, у которых уже есть goalDays в профиле
+  // Новым пользователям не показываем этот экран (они уже видели его при регистрации)
+  // ВАЖНО: Проверяем ПОСЛЕ проверки попапа, чтобы GoalTimeScreen не блокировал попап
+  useEffect(() => {
+    const checkGoalTimeSeen = async () => {
+      try {
+        if (!userProfile?.id) return;
+        
+        // Используем userId для уникального ключа для каждого пользователя
+        const storageKey = `has_seen_goal_time_${userProfile.id}`;
+        const seen = await AsyncStorage.getItem(storageKey);
+        setHasSeenGoalTime(seen === 'true');
+        
+        // Показываем экран ТОЛЬКО если:
+        // 1. Пользователь еще не видел экран
+        // 2. У пользователя УЖЕ ЕСТЬ goalDays в профиле (старый пользователь)
+        // 3. Есть authToken
+        // 4. Попап о пропущенном плане НЕ показывается (чтобы не блокировать попап)
+        // НЕ показываем для новых пользователей (у которых нет goalDays)
+        if (seen !== 'true' && authToken && userProfile && userProfile.goalDays && !showMissedPlanPopup) {
+          // Небольшая задержка, чтобы попап успел показаться первым
+          setTimeout(() => {
+            setShowGoalTimeModal(true);
+          }, 100);
+        }
+      } catch (error) {
+        console.error('Error checking goal time seen:', error);
+      }
+    };
+    
+    if (authToken && userProfile) {
+      checkGoalTimeSeen();
+    }
+  }, [authToken, userProfile, showMissedPlanPopup]);
+
+  // Функция для запроса оценки приложения (для существующих пользователей)
+  const handleRateApp = useCallback(async () => {
+    if (!userProfile?.id) return;
+    
+    try {
+      const storageKey = `rate_app_last_shown_${userProfile.id}`;
+      const visitCountKey = `rate_app_visit_count_${userProfile.id}`;
+      
+      // Получаем дату последнего показа и количество посещений
+      const lastShownStr = await AsyncStorage.getItem(storageKey);
+      const visitCountStr = await AsyncStorage.getItem(visitCountKey);
+      const visitCount = visitCountStr ? parseInt(visitCountStr, 10) : 0;
+      const newVisitCount = visitCount + 1;
+      
+      // Сохраняем новое количество посещений
+      await AsyncStorage.setItem(visitCountKey, newVisitCount.toString());
+      
+      // Проверяем, нужно ли показывать запрос оценки
+      const shouldShowRate = (() => {
+        // Показываем после 5 посещений экрана
+        if (newVisitCount < 5) return false;
+        
+        // Если уже показывали, проверяем, прошло ли 30 дней
+        if (lastShownStr) {
+          const lastShown = new Date(lastShownStr);
+          const daysSinceLastShown = (Date.now() - lastShown.getTime()) / (1000 * 60 * 60 * 24);
+          if (daysSinceLastShown < 30) return false;
+        }
+        
+        // Показываем только если количество посещений кратно 10 (после 5, 15, 25 и т.д.)
+        // Это означает, что пользователь активно использует приложение
+        return (newVisitCount - 5) % 10 === 0;
+      })();
+      
+      if (shouldShowRate) {
+        // Сохраняем дату показа
+        await AsyncStorage.setItem(storageKey, new Date().toISOString());
+        
+        // Небольшая задержка перед показом, чтобы не мешать пользователю
+        setTimeout(() => {
+          const options = {
+            AppleAppID: "6756468547",
+            GooglePackageName: "com.calify.app",
+            preferInApp: true, // Использовать системное окно, если доступно
+            openAppStoreIfInAppFails: true, // Если лимит исчерпан, открыть страницу в сторе
+          };
+          
+          Rate.rate(options, (success, error) => {
+            if (success) {
+              console.log("✅ Окно оценки вызвано успешно");
+            }
+            if (error) {
+              console.log("⚠️ Ошибка при вызове окна оценки:", error);
+            }
+          });
+        }, 3000); // 3 секунды после открытия экрана
+      }
+    } catch (error) {
+      console.error('Error in handleRateApp:', error);
+    }
+  }, [userProfile?.id]);
+
+  // Проверка и регистрация устройства для уже авторизованных пользователей
+  // Выполняется при фокусе экрана (когда пользователь открывает экран заметок)
+  // Также проверяем попап при фокусе на экране, чтобы он показывался при каждом заходе
+  useFocusEffect(
+    useCallback(() => {
+      const timers: NodeJS.Timeout[] = [];
+      
+      // Проверяем и регистрируем устройство в фоне (не блокируем UI)
+      if (authToken) {
+        // Небольшая задержка, чтобы не блокировать первоначальную загрузку экрана
+        const timer = setTimeout(() => {
+          checkAndRegisterDeviceIfNeeded();
+        }, 2000); // 2 секунды после открытия экрана
+        timers.push(timer);
+      }
+      
+      // Проверяем попап при фокусе на экране (если он еще не показывается)
+      if (authToken && userProfile && !showMissedPlanPopup) {
+        const checkMissedPlanOnFocus = async () => {
+          try {
+            if (userProfile.hasMissedPlanPopup === true && userProfile.missedPlanDateKey) {
+              const rawDateKey = userProfile.missedPlanDateKey;
+              let tempDateKey = String(rawDateKey).trim();
+              
+              if (tempDateKey.includes('T')) {
+                tempDateKey = tempDateKey.split('T')[0];
+              }
+              
+              const dateParts = tempDateKey.split('-');
+              if (dateParts.length === 3) {
+                const year = dateParts[0];
+                const month = dateParts[1].padStart(2, '0');
+                const day = dateParts[2].padStart(2, '0');
+                tempDateKey = `${year}-${month}-${day}`;
+              }
+              
+              const dateKeyRegex = /^\d{4}-\d{2}-\d{2}$/;
+              if (dateKeyRegex.test(tempDateKey) && userProfile.id) {
+                const storageKey = `missed_plan_shown_${userProfile.id}_${tempDateKey}`;
+                const wasShown = await AsyncStorage.getItem(storageKey);
+                
+                if (wasShown !== 'true') {
+                  if (__DEV__) {
+                    console.log('📋 Showing missed plan popup on focus for date:', tempDateKey);
+                  }
+                  setMissedPlanDateKey(tempDateKey);
+                  setShowMissedPlanPopup(true);
+                  await AsyncStorage.setItem(storageKey, 'true');
+                }
+              }
+            }
+          } catch (error) {
+            console.error('Error checking missed plan on focus:', error);
+          }
+        };
+        
+        // Небольшая задержка, чтобы не блокировать первоначальную загрузку
+        const popupTimer = setTimeout(() => {
+          checkMissedPlanOnFocus();
+        }, 500);
+        timers.push(popupTimer);
+      }
+      
+      // Проверяем, нужно ли показать запрос оценки (только для существующих пользователей)
+      if (authToken && userProfile && !isInitialLoad) {
+        const rateTimer = setTimeout(() => {
+          handleRateApp();
+        }, 1000); // 1 секунда после открытия экрана
+        timers.push(rateTimer);
+      }
+      
+      return () => {
+        timers.forEach(timer => clearTimeout(timer));
+      };
+    }, [authToken, userProfile, showMissedPlanPopup, checkAndRegisterDeviceIfNeeded, isInitialLoad, handleRateApp])
+  );
+
+  // Обработчик закрытия попапа (без подтверждения)
+  const handleMissedPlanClose = useCallback(() => {
+    // СНАЧАЛА сбрасываем dateKey, чтобы попап сразу размонтировался
+    setMissedPlanDateKey(null);
+    // Затем закрываем попап
+    setShowMissedPlanPopup(false);
+    
+    // После закрытия попапа проверяем, нужно ли показать GoalTimeScreen
+    // (если он должен был показаться, но был заблокирован попапом)
+    // Используем небольшую задержку, чтобы убедиться, что попап полностью размонтирован
+    if (authToken && userProfile?.id && userProfile?.goalDays) {
+      const checkGoalTimeAfterPopup = async () => {
+        try {
+          const storageKey = `has_seen_goal_time_${userProfile.id}`;
+          const seen = await AsyncStorage.getItem(storageKey);
+          if (seen !== 'true') {
+            // Задержка для плавности и чтобы попап успел размонтироваться
+            setTimeout(() => {
+              setShowGoalTimeModal(true);
+            }, 400);
+          }
+        } catch (error) {
+          console.error('Error checking goal time after popup:', error);
+        }
+      };
+      checkGoalTimeAfterPopup();
+    }
+  }, [authToken, userProfile]);
+
+  // Обработчик подтверждения попапа о пропущенном плане
+  const handleMissedPlanAcknowledge = async () => {
+    if (!authToken || !missedPlanDateKey) {
+      console.warn('⚠️ Cannot acknowledge: missing authToken or missedPlanDateKey');
+      // Все равно закрываем попап
+      setShowMissedPlanPopup(false);
+      setMissedPlanDateKey(null);
+      return;
+    }
+
+    try {
+      // Нормализуем dateKey: убираем пробелы и проверяем формат
+      let normalizedDateKey = String(missedPlanDateKey).trim();
+      
+      // Если dateKey в формате ISO (с временем), извлекаем только дату
+      if (normalizedDateKey.includes('T')) {
+        normalizedDateKey = normalizedDateKey.split('T')[0];
+      }
+      
+      // Исправляем формат: дополняем день и месяц нулями, если нужно
+      const dateParts = normalizedDateKey.split('-');
+      if (dateParts.length === 3) {
+        const year = dateParts[0];
+        const month = dateParts[1].padStart(2, '0');
+        const day = dateParts[2].padStart(2, '0');
+        normalizedDateKey = `${year}-${month}-${day}`;
+      }
+      
+      // Проверяем финальный формат YYYY-MM-DD
+      const dateKeyRegex = /^\d{4}-\d{2}-\d{2}$/;
+      if (!dateKeyRegex.test(normalizedDateKey)) {
+        console.error('❌ Invalid dateKey format:', {
+          original: missedPlanDateKey,
+          normalized: normalizedDateKey,
+        });
+        // Все равно закрываем попап
+        setShowMissedPlanPopup(false);
+        setMissedPlanDateKey(null);
+        return;
+      }
+
+      console.log('📋 Acknowledging missed plan for date:', normalizedDateKey);
+      
+      // СНАЧАЛА сбрасываем dateKey, чтобы попап сразу размонтировался
+      setMissedPlanDateKey(null);
+      // Затем закрываем попап
+      setShowMissedPlanPopup(false);
+      
+      // Затем отправляем запрос на сервер
+      const response = await apiService.acknowledgeMissedPlan(authToken, normalizedDateKey);
+      
+      if (response.success) {
+        console.log('✅ Missed plan acknowledged successfully');
+        // Обновляем профиль для синхронизации с сервером
+        await loadUserProfile(authToken);
+      } else {
+        console.error('Failed to acknowledge missed plan:', response.error);
+        // Не показываем Alert, так как попап уже закрыт
+        // Пользователь может попробовать снова позже
+      }
+    } catch (error) {
+      console.error('Error acknowledging missed plan:', error);
+      // Попап уже закрыт, не показываем Alert
+    }
+  };
+
+  // Проверяем goalEndDate и сохраняем если его нет
+  useEffect(() => {
+    const checkAndSaveGoalDate = async () => {
+      if (!authToken || !userProfile) return;
+      
+      // Проверяем, есть ли goalEndDate в профиле
+      if (!userProfile.goalEndDate) {
+        console.log('📅 No goalEndDate in profile, calculating and saving...');
+        
+        // Проверяем, есть ли данные для расчета
+        if (!userProfile.weight || !userProfile.targetWeight || !userProfile.height) {
+          console.log('⚠️ Not enough data to calculate goal date');
+          return;
+        }
+        
+        // Рассчитываем дни используя функцию calculateGoalTime
+        const calculatedDays = calculateGoalTime(userProfile);
+        
+        // ВАЛИДАЦИЯ: убеждаемся, что calculatedDays - это валидное число в диапазоне 30-100
+        const goalDaysNumber = Number(calculatedDays);
+        if (isNaN(goalDaysNumber) || goalDaysNumber <= 0 || goalDaysNumber < 30 || goalDaysNumber > 100) {
+          console.error('❌ Invalid calculatedDays value:', calculatedDays, 'Expected number between 30 and 100');
+          return;
+        }
+        
+        // Вычисляем даты
+        const now = new Date();
+        const goalStartDate = now.toISOString();
+        const endDate = new Date(now);
+        endDate.setDate(endDate.getDate() + goalDaysNumber);
+        const goalEndDate = endDate.toISOString();
+        
+        try {
+          console.log('💾 Saving goal date to backend:', { goalStartDate, goalEndDate, calculatedDays: goalDaysNumber, type: typeof goalDaysNumber });
+          
+          // Используем updateGoalDays вместо updateGoalDate, так как эндпоинт /auth/goal-date не поддерживается
+          // updateGoalDays также отправляет goalEndDate и goalStartDate на бэкенд
+          // ВАЖНО: передаем число, а не строку
+          const result = await apiService.updateGoalDays(authToken, goalDaysNumber);
+          
+          if (result.success && result.data) {
+            console.log('✅ Goal date saved successfully:', result.data);
+            // Обновляем профиль
+            await loadUserProfile();
+            // Показываем GoalTimeScreen
+            setShowGoalTimeModal(true);
+          } else {
+            console.error('❌ Failed to save goal date:', result.error);
+            // Не критично - приложение продолжит работать
+            console.log('ℹ️ App will continue to work, goal date will be saved later');
+          }
+        } catch (error) {
+          console.error('❌ Error saving goal date:', error);
+          // Не критично - приложение продолжит работать
+          console.log('ℹ️ App will continue to work, goal date will be saved later');
+        }
+      }
+    };
+    
+    checkAndSaveGoalDate();
+  }, [authToken, userProfile, calculateGoalTime, loadUserProfile]);
 
   // Загружаем данные калорий при первой загрузке
   useEffect(() => {
@@ -465,15 +1151,16 @@ const NotesScreen = ({ navigation }: any) => {
         // Обновляем график калорий в фоновом режиме (бесшумно)
         loadDailyCalories(true);
         
+        // Временно закомментировано: Apple Health синхронизация
         // Синхронизируем данные Health при возврате (например, после подключения)
-        syncAppleHealth();
+        // syncAppleHealth();
         // Обновляем графики при возврате на экран (это вызовет обновление графиков внутри WellnessCharts)
         setWellnessRefreshTrigger(prev => prev + 1);
       }
     });
 
     return unsubscribe;
-  }, [navigation, dateKey, getNutritionByDate, isInitialLoad, syncAppleHealth, wellnessDataCache, dailyNutrition, loadDailyCalories]);
+  }, [navigation, dateKey, getNutritionByDate, isInitialLoad, wellnessDataCache, dailyNutrition, loadDailyCalories]);
 
   function formatDateForAPI(date: Date) {
     // Используем локальные методы вместо toISOString(), чтобы избежать проблем с часовыми поясами
@@ -595,6 +1282,44 @@ const NotesScreen = ({ navigation }: any) => {
       setIsLoadingWellness(false);
     }
   };
+
+  // Функция для обновления данных при pull-to-refresh
+  const onRefresh = useCallback(async () => {
+    if (!authToken) return;
+    
+    setRefreshing(true);
+    try {
+      const dateStr = formatDateForAPI(selectedDate);
+      
+      // Обновляем все данные параллельно
+      await Promise.all([
+        getNutritionByDate(dateKey, true), // Обновляем питание для текущей даты
+        loadWellnessData(), // Обновляем wellness данные
+        loadDailyCalories(true), // Обновляем график калорий (бесшумно)
+        (async () => {
+          // Обновляем гидратацию
+          try {
+            const hydrationResult = await apiService.getHydrationDaily(authToken, dateStr);
+            if (hydrationResult.success && hydrationResult.data) {
+              const actualData = (hydrationResult.data as any).data || hydrationResult.data;
+              const totalMl = actualData.totalWaterMl || 0;
+              setWaterIntake(totalMl);
+              setTempWaterIntake(totalMl);
+            }
+          } catch (error) {
+            console.error('❌ Ошибка обновления гидратации:', error);
+          }
+        })(),
+      ]);
+      
+      // Обновляем графики после обновления данных
+      setWellnessRefreshTrigger(prev => prev + 1);
+    } catch (error) {
+      console.error('Error refreshing notes:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [authToken, selectedDate, dateKey, getNutritionByDate, loadWellnessData, loadDailyCalories]);
 
   const getWellnessDisplay = () => {
     if (isLoadingWellness && isInitialLoad) {
@@ -820,7 +1545,7 @@ const NotesScreen = ({ navigation }: any) => {
             }}
             activeOpacity={0.7}
           >
-            <Text style={styles.viewMoreText}>{t('notes.openInNutrition')}</Text>
+            <Text style={styles.viewMoreText}>Раздел питания {'>'}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -919,52 +1644,14 @@ const NotesScreen = ({ navigation }: any) => {
   );
 
   // Функции для модального окна воды
+  // Упрощено: WaterModal теперь управляет своей анимацией через Reanimated
   const openWaterModal = () => {
     setTempWaterIntake(waterIntake);
     setShowWaterModal(true);
-    
-    Animated.spring(waterAnimValue, {
-      toValue: 1,
-      tension: 50,
-      friction: 7,
-      useNativeDriver: true,
-    }).start();
-
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(waveAnim, {
-          toValue: 1,
-          duration: 2000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(waveAnim, {
-          toValue: 0,
-          duration: 2000,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-
-    waveIntervalRef.current = setInterval(() => {
-      setWavePhase((prev) => (prev + 0.1) % (Math.PI * 2));
-    }, 50);
   };
 
   const closeWaterModal = () => {
-    if (waveIntervalRef.current) {
-      clearInterval(waveIntervalRef.current);
-      waveIntervalRef.current = null;
-    }
-
-    Animated.timing(waterAnimValue, {
-      toValue: 0,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => {
-      setShowWaterModal(false);
-      waveAnim.setValue(0);
-      setWavePhase(0);
-    });
+    setShowWaterModal(false);
   };
 
   const saveWaterIntake = async () => {
@@ -1025,49 +1712,119 @@ const NotesScreen = ({ navigation }: any) => {
 
   // Все функции рендеринга перенесены в отдельные компоненты
 
+  // Исправление для Android: рендерим контент только после инициализации insets
+  // Это предотвращает растягивание экрана на полную высоту при первом запуске
+  if (Platform.OS === 'android' && !isInsetsReady) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          {/* Пустой экран пока insets не готовы */}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <ScrollView 
+        ref={scrollViewRef}
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
       >
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>{t('notes.title')}</Text>
-          <Text style={styles.headerSubtitle}>{t('notes.subtitle')}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle}>{t('notes.title')}</Text>
+            <Text style={styles.headerSubtitle}>{t('notes.subtitle')}</Text>
+          </View>
+          {daysRemaining !== null && daysRemaining !== undefined && (
+            <TouchableOpacity
+              onPress={() => {
+                // Показываем экран GoalTimeScreen при нажатии
+                setShowGoalTimeModal(true);
+              }}
+              activeOpacity={0.8}
+            >
+              <LinearGradient
+                colors={['#FF6B35', '#F7931E', '#FF8C42']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.daysRemainingContainer}
+              >
+                <Text style={styles.daysRemainingText}>
+                  {t('notes.daysRemaining')
+                    .replace('{days}', String(daysRemaining))
+                    .replace('{plural}', 
+                      daysRemaining === 1 
+                        ? t('notes.day')
+                        : daysRemaining % 10 >= 2 && daysRemaining % 10 <= 4 && (daysRemaining % 100 < 10 || daysRemaining % 100 >= 20)
+                        ? t('notes.dayPlural')
+                        : t('notes.days')
+                    )}
+                </Text>
+                <CircleQuestionMark size={16} color="#FFFFFF" style={styles.daysRemainingIcon} />
+              </LinearGradient>
+            </TouchableOpacity>
+          )}
         </View>
 
-        <CalendarWeek selectedDate={selectedDate} onDateSelect={setSelectedDate} />
+        <View ref={calendarRef} collapsable={false}>
+          <CalendarWeek selectedDate={selectedDate} onDateSelect={setSelectedDate} />
+        </View>
         <CaloriesChart
           data={dailyCalories}
           targetCalories={nutritionTargets.calories}
           isFemale={userProfile?.gender === 'female' || userProfile?.gender === 'женский'}
           isLoading={isLoadingCalories}
         />
-        {renderNutritionMeals()}
-        <HealthCard
+        {/* Стрикт карточка */}
+        {userProfile && (
+          <StreakCard 
+            streak={userProfile.streak ?? 0} 
+            goal={userProfile.goal}
+          />
+        )}
+        <View ref={nutritionCardRef} collapsable={false}>
+          {renderNutritionMeals()}
+        </View>
+        {/* Временно закомментировано: Apple Health */}
+        {/* <HealthCard
           healthSummary={healthSummary}
           isLoading={isLoadingHealth}
           healthError={healthError}
           onRefresh={syncAppleHealth}
           onConnect={connectHealthPlatform}
-        />
+        /> */}
         <View style={styles.trackersRow}>
-          <WaterCard 
-            waterIntake={waterIntake} 
-            waterGoal={waterGoal} 
-            onPress={openWaterModal}
-            isLoading={isLoadingWater}
-          />
-          <SleepStressCard
-            emoji={getWellnessDisplay().emoji}
-            text={getWellnessDisplay().text}
-            color={getWellnessDisplay().color}
-            isLoading={isLoadingWellness}
-            hasData={getWellnessDisplay().hasData}
-            onPress={() => setShowSleepStressModal(true)}
-          />
+          <View ref={waterCardRef} collapsable={false}>
+            <WaterCard 
+              waterIntake={waterIntake} 
+              waterGoal={waterGoal} 
+              onPress={openWaterModal}
+              isLoading={isLoadingWater}
+            />
+          </View>
+          <View ref={sleepStressCardRef} collapsable={false}>
+            <SleepStressCard
+              emoji={getWellnessDisplay().emoji}
+              text={getWellnessDisplay().text}
+              color={getWellnessDisplay().color}
+              isLoading={isLoadingWellness}
+              hasData={getWellnessDisplay().hasData}
+              onPress={() => setShowSleepStressModal(true)}
+            />
+          </View>
         </View>
-        <WellnessCharts authToken={authToken} refreshTrigger={wellnessRefreshTrigger} waterGoal={waterGoal} />
+        <View ref={chartsRef} collapsable={false}>
+          <WellnessCharts authToken={authToken} refreshTrigger={wellnessRefreshTrigger} waterGoal={waterGoal} />
+        </View>
         <TipsCard tipText={getTipText()} />
 
         {/* Модальное окно выбора типа еды - Premium Design */}
@@ -1180,8 +1937,6 @@ const NotesScreen = ({ navigation }: any) => {
           visible={showWaterModal}
           waterIntake={tempWaterIntake}
           waterGoal={waterGoal}
-          wavePhase={wavePhase}
-          waterAnimValue={waterAnimValue}
           onClose={closeWaterModal}
           onSave={saveWaterIntake}
           onWaterChange={setTempWaterIntake}
@@ -1221,6 +1976,7 @@ const NotesScreen = ({ navigation }: any) => {
                   
                   // Очищаем кэш для обновления графиков
                   await apiService.clearCache('wellness:month-summary');
+                  await apiService.clearCache(`wellness:${dateKey}`);
                   
                   // Небольшая задержка для синхронизации с бэкендом
                   await new Promise(resolve => setTimeout(resolve, 300));
@@ -1249,7 +2005,7 @@ const NotesScreen = ({ navigation }: any) => {
       {/* Кнопка "+" для прошлых дней - вне ScrollView для position fixed */}
       {isPastDate && (
         <TouchableOpacity
-          style={styles.addMealButton}
+          style={[styles.addMealButton, { bottom: 90 + (Platform.OS === 'android' ? Math.max(insets.bottom, 24) : 0) }]}
           onPress={() => setShowMealTypeModal(true)}
           activeOpacity={0.8}
         >
@@ -1263,6 +2019,120 @@ const NotesScreen = ({ navigation }: any) => {
       )}
       
       <Fireworks visible={showFireworks} />
+
+      {/* Dev‑кнопки: тест попапа и сброс подсказок */}
+      {__DEV__ && (
+        <View style={{ position: 'absolute', bottom: 100, right: 20, gap: 8, zIndex: 9999 }}>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#F97316',
+              padding: 12,
+              borderRadius: 8,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.25,
+              shadowRadius: 4,
+              elevation: 5,
+            }}
+            onPress={() => {
+              const testDate = new Date();
+              testDate.setDate(testDate.getDate() - 1); // Вчерашняя дата
+              const testDateKey = formatDateForAPI(testDate);
+              console.log('🧪 TEST: Showing missed plan popup for date:', testDateKey);
+              setMissedPlanDateKey(testDateKey);
+              setShowMissedPlanPopup(true);
+            }}
+          >
+            <Text style={{ color: '#FFF', fontWeight: 'bold', fontSize: 12 }}>
+              TEST POPUP
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#111827',
+              paddingVertical: 10,
+              paddingHorizontal: 12,
+              borderRadius: 8,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.25,
+              shadowRadius: 4,
+              elevation: 5,
+            }}
+            onPress={async () => {
+              try {
+                // Ключи из useHints
+                await AsyncStorage.removeItem('hints_completed');
+                await AsyncStorage.removeItem('hints_enabled');
+                console.log('🧪 HINTS CLEARED: hints_completed & hints_enabled removed from AsyncStorage');
+              } catch (error) {
+                console.error('🧪 Error clearing hints from AsyncStorage:', error);
+              }
+            }}
+          >
+            <Text style={{ color: '#FFF', fontWeight: 'bold', fontSize: 10 }}>
+              CLEAR HINTS
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Попап о пропущенном плане */}
+      {/* ВАЖНО: Рендерим попап только если есть dateKey и флаг показа установлен */}
+      {/* Это гарантирует, что попап полностью размонтируется при закрытии */}
+      {missedPlanDateKey && showMissedPlanPopup ? (
+        <MissedPlanPopup
+          visible={showMissedPlanPopup}
+          dateKey={missedPlanDateKey}
+          onClose={handleMissedPlanClose}
+          onAcknowledge={handleMissedPlanAcknowledge}
+        />
+      ) : null}
+
+      {/* Модальное окно для GoalTimeScreen для старых пользователей */}
+      {showGoalTimeModal && (
+        <Modal
+          visible={showGoalTimeModal}
+          animationType="slide"
+          transparent={false}
+          onRequestClose={() => {
+            // Не позволяем закрыть модальное окно до просмотра
+          }}
+        >
+          <GoalTimeScreen
+            navigation={navigation}
+            route={{
+              params: {
+                isExistingUser: true,
+                goalDays: daysRemaining || userProfile?.goalDays || userProfile?.daysRemaining, // Передаем текущее значение дней
+                onNext: async () => {
+                  // Сохраняем флаг что пользователь видел экран (привязано к userId)
+                  if (userProfile?.id) {
+                    const storageKey = `has_seen_goal_time_${userProfile.id}`;
+                    await AsyncStorage.setItem(storageKey, 'true');
+                  }
+                  setHasSeenGoalTime(true);
+                  setShowGoalTimeModal(false);
+                  // Обновляем профиль чтобы получить обновленные данные
+                  await loadUserProfile();
+                },
+              },
+            }}
+          />
+        </Modal>
+      )}
+
+      {/* Подсказки */}
+      <HintOverlay
+        visible={showHint}
+        hint={currentHint}
+        onClose={closeHint}
+        onNext={nextHint}
+        onSkip={skipHints}
+        totalHints={totalHints}
+        currentHintIndex={currentHintIndex}
+      />
     </SafeAreaView>
   );
 };
@@ -1279,6 +2149,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 20,
     paddingBottom: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
   headerTitle: {
     fontSize: 32,
@@ -1289,6 +2162,28 @@ const styles = StyleSheet.create({
   headerSubtitle: {
     fontSize: 16,
     color: COLORS.textLight,
+  },
+  daysRemainingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    marginTop: 4,
+    shadowColor: '#FF6B35',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  daysRemainingText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    marginRight: 6,
+  },
+  daysRemainingIcon: {
+    marginLeft: 2,
   },
   calendarContainer: {
     paddingHorizontal: 24,

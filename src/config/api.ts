@@ -4,8 +4,8 @@ import { API_URL as ENV_API_URL, WHATSAPP_PROFILE_ID as ENV_WHATSAPP_PROFILE_ID,
 
 // Используем URL из .env файла, если он указан, иначе fallback значения
 // export const API_URL = ENV_API_URL || (__DEV__ ? 'https://honied-beulah-journalistically.ngrok-free.dev' : 'https://honied-beulah-journalistically.ngrok-free.dev');
-export const API_URL = 'http://localhost:3000'
-// export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
+// export const API_URL = 'http://localhost:3000'
+export const API_URL = 'https://honied-beulah-journalistically.ngrok-free.dev'
 // export const API_URL = 'https://bioback-production.up.railway.app'
 
 // API endpoints
@@ -38,7 +38,9 @@ export const API_ENDPOINTS = {
   BODY_TRANSFORM: '/body/transform',
   BODY_TRANSFORM_UPLOAD: '/body/transform/upload',
   DEMO_VIDEO: '/media/demo-video',
-  NOTIFICATIONS_DEVICE_AUTH: '/notifications/deviceAuthorization',
+  NOTIFICATIONS_DEVICE_AUTH: '/notifications/device',
+  NOTIFICATIONS_CHECK_DEVICES: '/notifications/check-devices',
+  NOTIFICATIONS_CHECK_DEVICE_BY_TOKEN: (token: string) => `/notifications/devices/check?token=${encodeURIComponent(token)}`,
   WORKOUT_GENERATE: '/workout/generate',
   WORKOUT_BY_DATE: (date: string) => `/workout/day/${date}`,
   WORKOUT_BY_MONTH_DAY: (month: string, day: number) => `/workout/month/${month}/day/${day}`,
@@ -61,6 +63,13 @@ export const API_ENDPOINTS = {
   WORKOUT_EXERCISE_LAST: (exerciseTitle: string) => `/workout/exercise/${encodeURIComponent(exerciseTitle)}/last`,
   WORKOUT_EXERCISE_STATS: (exerciseTitle: string) => `/workout/exercise/${encodeURIComponent(exerciseTitle)}/stats`,
   SUPPORT_REQUEST: '/support/request',
+  GOAL_DAYS: '/auth/goal-days',
+  GOAL_DATE: '/auth/goal-date',
+  TIMEZONE: '/auth/timezone',
+  MISSED_PLAN_ACK: '/auth/missed-plan/ack',
+  SPEECH_TRANSCRIBE: '/speech/transcribe',
+  LEADERBOARD: '/auth/leaderboard',
+  HINTS: '/auth/hints',
 };
 
 // WhatsApp API credentials
